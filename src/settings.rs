@@ -8,19 +8,17 @@ pub enum Action {
     Next,
     VolumeDown,
     VolumeUp,
-    MinimizeToTray,
     Repeat,
     ToggleWindow,
 }
 
 /// All actions in hotkey ID order (ID = index + 1).
-pub const ACTIONS: [Action; 8] = [
+pub const ACTIONS: [Action; 7] = [
     Action::PlayPause,
     Action::Previous,
     Action::Next,
     Action::VolumeDown,
     Action::VolumeUp,
-    Action::MinimizeToTray,
     Action::Repeat,
     Action::ToggleWindow,
 ];
@@ -67,7 +65,6 @@ impl Action {
             Action::Next => "Next track",
             Action::VolumeDown => "Volume down",
             Action::VolumeUp => "Volume up",
-            Action::MinimizeToTray => "Minimize to tray",
             Action::Repeat => "Repeat mode",
             Action::ToggleWindow => "Show / hide window",
         }
@@ -80,7 +77,6 @@ impl Action {
             Action::Next => "next",
             Action::VolumeDown => "volume_down",
             Action::VolumeUp => "volume_up",
-            Action::MinimizeToTray => "minimize_to_tray",
             Action::Repeat => "repeat",
             Action::ToggleWindow => "toggle_window",
         }
@@ -326,12 +322,12 @@ pub struct Settings {
     pub discord_show_progress: bool,
     pub discord_privacy: bool,
     pub repeat: u8,
-    pub hotkeys: [Hotkey; 8],
+    pub hotkeys: [Hotkey; 7],
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        let mut hotkeys = [Hotkey::NONE; 8];
+        let mut hotkeys = [Hotkey::NONE; 7];
         let key = |vk: u16| Hotkey {
             ctrl: false,
             alt: false,
@@ -341,13 +337,12 @@ impl Default for Settings {
         };
         // Numpad digits keep their old keys. Numpad Add (show / hide window)
         // sends the same key with NumLock on or off.
-        let defaults: [(Action, u16); 8] = [
+        let defaults: [(Action, u16); 7] = [
             (Action::PlayPause, 0x60),      // Numpad 0
             (Action::Previous, 0x61),       // Numpad 1
             (Action::Next, 0x63),           // Numpad 3
             (Action::VolumeDown, 0x64),     // Numpad 4
             (Action::VolumeUp, 0x66),       // Numpad 6
-            (Action::MinimizeToTray, 0x67), // Numpad 7
             (Action::Repeat, 0x69),         // Numpad 9
             (Action::ToggleWindow, 0x6B),   // Numpad Add
         ];

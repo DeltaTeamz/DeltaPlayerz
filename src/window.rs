@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use windows::core::PCWSTR;
@@ -55,6 +56,8 @@ const LIST_RIGHT: i32 = 540;
 const LIST_TOP: i32 = 268;
 const ROW_H: i32 = 34;
 const THUMB: i32 = 24;
+static PAINTING: AtomicBool = AtomicBool::new(false);
+
 const VISIBLE_ROWS: usize = 8;
 const LIST_BOTTOM: i32 = LIST_TOP + ROW_H * VISIBLE_ROWS as i32;
 
@@ -280,7 +283,7 @@ unsafe extern "system" fn wnd_proc(
                 match id {
                     tray::MENU_SHOW => app.show_main(),
                     tray::MENU_PLAY_PAUSE => app.toggle_play(),
-                    tray::MENU_PREVIOUS => app.play_prev(),
+                    tray::MENU_PREVIOUS => app.play_prev(false),
                     tray::MENU_NEXT => app.play_next(),
                     tray::MENU_EXIT => app.exit(),
                     _ => {}
@@ -293,7 +296,7 @@ unsafe extern "system" fn wnd_proc(
                 let cmd = ((lparam.0 >> 16) & 0x0FFF) as i32;
                 match cmd {
                     11 => app.play_next(),        // APPCOMMAND_MEDIA_NEXTTRACK
-                    12 => app.play_prev(),        // APPCOMMAND_MEDIA_PREVIOUSTRACK
+                    12 => app.play_prev(false),        // APPCOMMAND_MEDIA_PREVIOUSTRACK
                     13 => app.stop(),             // APPCOMMAND_MEDIA_STOP
                     14 => app.toggle_play(),      // APPCOMMAND_MEDIA_PLAY_PAUSE
                     _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -301,6 +304,11 @@ unsafe extern "system" fn wnd_proc(
                 return LRESULT(1);
             }
             LRESULT(0)
+        }
+        WM_ERASEBKGND => {
+            // Painting fills the whole client area, so skip the default erase
+            // to avoid flicker on repaint.
+            LRESULT(1)
         }
         WM_PAINT => {
             paint(hwnd);
@@ -318,7 +326,7 @@ unsafe extern "system" fn wnd_proc(
                 } else if vk == VK_MEDIA_NEXT_TRACK.0 {
                     app.play_next();
                 } else if vk == VK_MEDIA_PREV_TRACK.0 {
-                    app.play_prev();
+                    app.play_prev(false);
                 } else if vk == VK_MEDIA_STOP.0 {
                     app.stop();
                 }
@@ -451,7 +459,7 @@ unsafe fn handle_click(app: &Rc<App>, pt: POINT) {
     } else if PtInRect(&BTN_STOP, pt).as_bool() {
         app.stop();
     } else if PtInRect(&BTN_PREV, pt).as_bool() {
-        app.play_prev();
+        app.play_prev(false);
     } else if PtInRect(&BTN_PLAY, pt).as_bool() {
         app.toggle_play();
     } else if PtInRect(&BTN_NEXT, pt).as_bool() {
@@ -492,9 +500,14 @@ fn format_time(ms: u64) -> String {
 
 unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
-    let hdc = BeginPaint(hwnd, &mut ps);
+    let hdc_screen = BeginPaint(hwnd, &mut ps);
+    if PAINTING.swap(true, Ordering::SeqCst) {
+        let _ = EndPaint(hwnd, &ps);
+        return;
+    }
     let state_ptr = state_of(hwnd);
     if state_ptr.is_null() {
+        PAINTING.store(false, Ordering::SeqCst);
         let _ = EndPaint(hwnd, &ps);
         return;
     }
@@ -503,6 +516,10 @@ unsafe fn paint(hwnd: HWND) {
 
     let mut rc = RECT::default();
     let _ = GetClientRect(hwnd, &mut rc);
+    let memdc = CreateCompatibleDC(hdc_screen);
+    let bmp = CreateCompatibleBitmap(hdc_screen, rc.right.max(1), rc.bottom.max(1));
+    let oldbmp = SelectObject(memdc, HGDIOBJ(bmp.0));
+    let hdc = memdc;
     controls::fill(hdc, &rc, controls::BG);
     SetBkMode(hdc, TRANSPARENT);
 
@@ -857,5 +874,10 @@ unsafe fn paint(hwnd: HWND) {
     }
 
     SelectObject(hdc, old_font);
+    let _ = BitBlt(hdc_screen, 0, 0, rc.right, rc.bottom, memdc, 0, 0, SRCCOPY);
+    SelectObject(memdc, oldbmp);
+    let _ = DeleteObject(HGDIOBJ(bmp.0));
+    let _ = DeleteDC(memdc);
     let _ = EndPaint(hwnd, &ps);
+    PAINTING.store(false, Ordering::SeqCst);
 }

@@ -342,7 +342,7 @@ Check "repeat hotkey row exists" ([U]::GetDlgItem($sh, 206) -ne [IntPtr]::Zero -
 [U]::PostMessageW([U]::GetDlgItem($sh, 150), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 Start-Sleep -Milliseconds 500
 $txt = Get-Content $script:settingsPath -Raw
-Check "reset restores Numpad defaults" (($txt -match "hotkey\.play_pause=Numpad0") -and ($txt -match "hotkey\.minimize_to_tray=Numpad7") -and ($txt -match "hotkey\.repeat=Numpad9") -and ($txt -match "hotkey\.toggle_window=NumpadAdd"))
+Check "reset restores Numpad defaults" (($txt -match "hotkey\.play_pause=Numpad0") -and ($txt -match "hotkey\.repeat=Numpad9") -and ($txt -match "hotkey\.toggle_window=NumpadAdd"))
 Save-Shot $sh "s4_reset.png"
 
 # Enable close to tray and minimize to tray with real checkbox clicks
@@ -372,13 +372,6 @@ Check "tray click restores window" ([U]::IsWindowVisible($h))
 [U]::PostMessageW($h, 0x0112, [IntPtr]0xF020, [IntPtr]::Zero) | Out-Null
 Start-Sleep -Milliseconds 500
 Check "minimize to tray hides window" ((-not [U]::IsWindowVisible($h)) -and (-not $p.HasExited))
-[U]::PostMessageW($h, 0x8002, [IntPtr]1, $lpTray) | Out-Null
-Start-Sleep -Milliseconds 400
-# Numpad 7 = minimize to tray, Numpad 8 = close to tray
-$scan7 = [U]::MapVirtualKeyW(0x67, 0)
-[U]::keybd_event(0x67, $scan7, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [U]::keybd_event(0x67, $scan7, 2, [UIntPtr]::Zero)
-Start-Sleep -Milliseconds 400
-Check "Numpad7 hotkey hides to tray" ((-not [U]::IsWindowVisible($h)) -and (-not $p.HasExited))
 [U]::PostMessageW($h, 0x8002, [IntPtr]1, $lpTray) | Out-Null
 Start-Sleep -Milliseconds 400
 # Numpad Add = show / hide window hotkey

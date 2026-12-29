@@ -39,9 +39,10 @@ fn numlock_off_vk(vk: u16) -> Option<u16> {
         0x61 => 0x23, // Numpad 1 -> End
         0x62 => 0x28, // Numpad 2 -> Down
         0x63 => 0x22, // Numpad 3 -> Page Down
-        0x64 => 0x25, // Numpad 4 -> Left
         0x65 => 0x0C, // Numpad 5 -> Clear
-        0x66 => 0x27, // Numpad 6 -> Right
+        // Numpad 4 -> Left and Numpad 6 -> Right are intentionally omitted:
+        // registering them would make the normal Left/Right arrow keys trigger
+        // hotkeys whenever a Numpad 4/6 binding is used.
         0x67 => 0x24, // Numpad 7 -> Home
         0x68 => 0x26, // Numpad 8 -> Up
         0x69 => 0x21, // Numpad 9 -> Page Up

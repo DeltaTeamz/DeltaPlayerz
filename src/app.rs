@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use std::sync::mpsc::Sender;
 
 use windows::core::{PCWSTR, PWSTR};
@@ -66,6 +67,8 @@ pub struct App {
     pub discord_time: Cell<Option<(u64, u64)>>,
     /// Album artwork cache (big art plus visible row thumbnails).
     pub art: RefCell<ArtCache>,
+    /// Time of the last "restart current track" press for the Previous action.
+    pub prev_press: Cell<Option<Instant>>,
 }
 
 impl App {
@@ -91,6 +94,7 @@ impl App {
             last_discord: RefCell::new(None),
             discord_time: Cell::new(None),
             art: RefCell::new(ArtCache::new()),
+            prev_press: Cell::new(None),
         })
     }
 
@@ -185,6 +189,10 @@ impl App {
     // ----- playback ---------------------------------------------------------
 
     pub fn play_index(&self, i: usize) {
+        // A manual track change cancels the "press Previous twice" restart state.
+        if self.playlist.borrow().current != Some(i) {
+            self.prev_press.set(None);
+        }
         let path = {
             let mut pl = self.playlist.borrow_mut();
             let Some(p) = pl.items.get(i).cloned() else {
@@ -220,6 +228,7 @@ impl App {
     }
 
     pub fn play_next(&self) {
+        self.prev_press.set(None);
         let mut i = self.playlist.borrow().next_index();
         if i.is_none()
             && RepeatMode::from_u8(self.settings.borrow().repeat) == RepeatMode::All
@@ -232,10 +241,33 @@ impl App {
         }
     }
 
-    pub fn play_prev(&self) {
-        let i = self.playlist.borrow().prev_index();
-        if let Some(i) = i {
-            self.play_index(i);
+    pub fn play_prev(&self, restart_first: bool) {
+        if !restart_first {
+            self.prev_press.set(None);
+            let i = self.playlist.borrow().prev_index();
+            if let Some(i) = i {
+                self.play_index(i);
+            }
+            return;
+        }
+        let now = Instant::now();
+        // First press restarts the current song. Press again within 5 seconds
+        // to move to the previous track instead.
+        let restart = match self.prev_press.get() {
+            Some(t) if now.duration_since(t) < Duration::from_secs(5) => false,
+            _ => true,
+        };
+        if restart {
+            self.prev_press.set(Some(now));
+            if let Some(i) = self.playlist.borrow().current {
+                self.play_index(i);
+            }
+        } else {
+            self.prev_press.set(None);
+            let i = self.playlist.borrow().prev_index();
+            if let Some(i) = i {
+                self.play_index(i);
+            }
         }
     }
 
@@ -305,11 +337,10 @@ impl App {
     pub fn run_action(&self, action: Action) {
         match action {
             Action::PlayPause => self.toggle_play(),
-            Action::Previous => self.play_prev(),
+            Action::Previous => self.play_prev(true),
             Action::Next => self.play_next(),
             Action::VolumeDown => self.volume_step(-0.05),
             Action::VolumeUp => self.volume_step(0.05),
-            Action::MinimizeToTray => self.hide_to_tray(),
             Action::Repeat => self.cycle_repeat(),
             Action::ToggleWindow => self.toggle_main_window(),
         }
