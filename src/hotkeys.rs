@@ -45,8 +45,25 @@ fn numlock_off_vk(vk: u16) -> Option<u16> {
         0x67 => 0x24, // Numpad 7 -> Home
         0x68 => 0x26, // Numpad 8 -> Up
         0x69 => 0x21, // Numpad 9 -> Page Up
+        0x6E => 0x2E, // Numpad Decimal -> Delete
         _ => return None,
     })
+}
+
+/// Keys that only switch a lock state. They cannot be bound as hotkeys and
+/// must not end a key capture (the user may press NumLock while binding).
+fn is_lock_key(vk: u16) -> bool {
+    matches!(vk, 0x14 | 0x90 | 0x91) // Caps Lock, Num Lock, Scroll Lock
+}
+
+/// Unregister every DeltaPlayerz hotkey. Used while a key is captured in the
+/// Settings window, so a bound key reaches the Settings window as a normal
+/// key press and does not run its action.
+pub unsafe fn unregister_all(hwnd: HWND) {
+    for i in 0..ACTIONS.len() as i32 {
+        let _ = UnregisterHotKey(hwnd, i + 1);
+        let _ = UnregisterHotKey(hwnd, ALT_ID_BASE + i);
+    }
 }
 
 /// Unregister all old hotkeys and register the given bindings.
@@ -55,14 +72,11 @@ fn numlock_off_vk(vk: u16) -> Option<u16> {
 /// Windows sends while NumLock is off, so the hotkey keeps working. The
 /// alternate is skipped when another binding already owns that key.
 pub unsafe fn apply(hwnd: HWND, hotkeys: &[Hotkey]) -> Vec<Registration> {
-    for i in 0..ACTIONS.len() as i32 {
-        let _ = UnregisterHotKey(hwnd, i + 1);
-        let _ = UnregisterHotKey(hwnd, ALT_ID_BASE + i);
-    }
+    unregister_all(hwnd);
 
     let mut result: Vec<Registration> = vec![Registration::Disabled; hotkeys.len()];
     for (i, hk) in hotkeys.iter().enumerate() {
-        if hk.is_none() {
+        if hk.is_none() || is_lock_key(hk.vk) {
             continue;
         }
         // Duplicate inside DeltaPlayerz: the first binding wins.

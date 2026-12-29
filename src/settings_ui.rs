@@ -309,11 +309,24 @@ unsafe extern "system" fn settings_proc(
                 let ui = &*ptr;
                 if ui.capturing.get().is_some() {
                     ui.capturing.set(None);
-                    refresh(&ui.app);
+                    ui.app.apply_hotkeys();
                 }
             }
             let _ = ShowWindow(hwnd, SW_HIDE);
             LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            // Clicking another window cancels the capture and restores hotkeys,
+            // so they never stay suspended when Settings loses focus.
+            let ptr = ui_of(hwnd);
+            if !ptr.is_null() {
+                let ui = &*ptr;
+                if (wparam.0 & 0xFFFF) == 0 && ui.capturing.get().is_some() {
+                    ui.capturing.set(None);
+                    ui.app.apply_hotkeys();
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_DESTROY => {
             let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut SettingsUi;
@@ -370,6 +383,9 @@ unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32) {
         id if (ID_HOTKEY_BASE..ID_HOTKEY_BASE + ACTIONS.len() as i32).contains(&id) => {
             let idx = (id - ID_HOTKEY_BASE) as usize;
             ui.capturing.set(Some(idx));
+            // Suspend global hotkeys while binding, so a bound key (for example
+            // Numpad 3) reaches this window as a key press and runs no action.
+            app.suspend_hotkeys();
             let btn = get_dlg(hwnd, id);
             if !btn.0.is_null() {
                 let _ = SetFocus(btn);
@@ -377,7 +393,10 @@ unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32) {
             refresh(app);
         }
         ID_DONE | 2 => {
-            ui.capturing.set(None);
+            if ui.capturing.get().is_some() {
+                ui.capturing.set(None);
+                app.apply_hotkeys();
+            }
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
         _ => {}
@@ -442,13 +461,14 @@ pub fn handle_capture(app: &Rc<App>, msg: &MSG) -> bool {
         }
 
         let raw_vk = msg.wParam.0 as u16;
-        // Pure modifier keys keep the capture open.
-        if matches!(raw_vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C) {
+        // Pure modifier keys and lock keys (NumLock, CapsLock, ScrollLock) keep
+        // the capture open. Switch NumLock freely while binding a numpad key.
+        if matches!(raw_vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0x14 | 0x90 | 0x91) {
             return true;
         }
         if raw_vk == VK_ESCAPE.0 {
             ui.capturing.set(None);
-            refresh(app);
+            app.apply_hotkeys();
             return true;
         }
         let scan = ((msg.lParam.0 >> 16) & 0xFF) as u16;

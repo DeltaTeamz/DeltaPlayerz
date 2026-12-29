@@ -130,6 +130,18 @@ impl App {
         self.save_settings();
     }
 
+    /// Unregister all global hotkeys for a moment (while a key is captured in
+    /// Settings). Pressing a bound key then reaches the Settings window as a
+    /// normal key press and does not run its action.
+    pub fn suspend_hotkeys(&self) {
+        let hwnd = self.main_hwnd();
+        if !hwnd.0.is_null() {
+            unsafe {
+                hotkeys::unregister_all(hwnd);
+            }
+        }
+    }
+
     /// Unregister and register all global hotkeys. Store the result per action.
     pub fn apply_hotkeys(&self) {
         let hwnd = self.main_hwnd();

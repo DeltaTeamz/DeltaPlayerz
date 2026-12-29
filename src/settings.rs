@@ -313,7 +313,10 @@ pub fn vk_name(vk: u16) -> String {
         0xDD => "BracketRight",
         0xC0 => "Backquote",
         0x13 => "Pause",
+        0x14 => "CapsLock",
         0x2C => "PrintScreen",
+        0x90 => "NumLock",
+        0x91 => "ScrollLock",
         0xB0 => "MediaNext",
         0xB1 => "MediaPrev",
         0xB2 => "MediaStop",
@@ -350,13 +353,14 @@ impl Default for Settings {
                 vk,
             };
         }
-        // Show / hide window: Numpad Decimal.
+        // Show / hide window: Numpad Add. It sends the same key with NumLock on
+        // or off (Numpad Decimal would conflict with Delete when NumLock is off).
         hotkeys[Action::ToggleWindow.index()] = Hotkey {
             ctrl: false,
             alt: false,
             shift: false,
             win: false,
-            vk: 0x6E,
+            vk: 0x6B,
         };
         Self {
             minimize_to_tray: false,
