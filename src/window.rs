@@ -38,7 +38,6 @@ const PROGRESS_X0: i32 = 180;
 const PROGRESS_X1: i32 = 540;
 const PROGRESS_Y: i32 = 124;
 const PROGRESS_HIT: RECT = RECT { left: 180, top: 110, right: 540, bottom: 140 };
-const BTN_STOP: RECT = RECT { left: 180, top: 158, right: 226, bottom: 194 };
 const BTN_PREV: RECT = RECT { left: 232, top: 158, right: 288, bottom: 194 };
 const BTN_PLAY: RECT = RECT { left: 294, top: 158, right: 378, bottom: 194 };
 const BTN_NEXT: RECT = RECT { left: 384, top: 158, right: 440, bottom: 194 };
@@ -49,7 +48,6 @@ const VOL_X1: i32 = 280;
 const VOL_Y: i32 = 220;
 const VOL_HIT: RECT = RECT { left: 78, top: 204, right: 280, bottom: 236 };
 const BTN_MUTE: RECT = RECT { left: 342, top: 204, right: 414, bottom: 236 };
-const BTN_ADD: RECT = RECT { left: 420, top: 204, right: 540, bottom: 236 };
 // Song list.
 const LIST_LEFT: i32 = 20;
 const LIST_RIGHT: i32 = 540;
@@ -456,8 +454,6 @@ fn point_from_lparam(lparam: LPARAM) -> POINT {
 unsafe fn handle_click(app: &Rc<App>, pt: POINT) {
     if PtInRect(&BTN_SETTINGS, pt).as_bool() {
         settings_ui::open(app);
-    } else if PtInRect(&BTN_STOP, pt).as_bool() {
-        app.stop();
     } else if PtInRect(&BTN_PREV, pt).as_bool() {
         app.play_prev(false);
     } else if PtInRect(&BTN_PLAY, pt).as_bool() {
@@ -466,8 +462,6 @@ unsafe fn handle_click(app: &Rc<App>, pt: POINT) {
         app.play_next();
     } else if PtInRect(&BTN_REPEAT, pt).as_bool() {
         app.cycle_repeat();
-    } else if PtInRect(&BTN_ADD, pt).as_bool() {
-        app.open_folder_dialog();
     } else if PtInRect(&BTN_MUTE, pt).as_bool() {
         app.toggle_mute();
     } else if pt.y >= LIST_TOP && pt.y < LIST_BOTTOM && pt.x >= LIST_LEFT && pt.x <= LIST_RIGHT {
@@ -689,7 +683,6 @@ unsafe fn paint(hwnd: HWND) {
         PlaybackStatus::Playing => "Pause",
         _ => "Play",
     };
-    controls::button(hdc, &BTN_STOP, "Stop", state.font_button, false);
     controls::button(hdc, &BTN_PREV, "Prev", state.font_button, false);
     controls::button(hdc, &BTN_PLAY, play_label, state.font_button, true);
     controls::button(hdc, &BTN_NEXT, "Next", state.font_button, false);
@@ -731,7 +724,6 @@ unsafe fn paint(hwnd: HWND) {
     );
     let mute_label = if view.muted { "Unmute" } else { "Mute" };
     controls::button(hdc, &BTN_MUTE, mute_label, state.font_button, false);
-    controls::button(hdc, &BTN_ADD, "Add folder", state.font_button, false);
 
     // Song list.
     let r = RECT {

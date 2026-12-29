@@ -190,7 +190,8 @@ impl App {
 
     pub fn play_index(&self, i: usize) {
         // A manual track change cancels the "press Previous twice" restart state.
-        if self.playlist.borrow().current != Some(i) {
+        let same_track = self.playlist.borrow().current == Some(i);
+        if !same_track {
             self.prev_press.set(None);
         }
         let path = {
@@ -259,7 +260,8 @@ impl App {
         };
         if restart {
             self.prev_press.set(Some(now));
-            if let Some(i) = self.playlist.borrow().current {
+            let current = self.playlist.borrow().current;
+            if let Some(i) = current {
                 self.play_index(i);
             }
         } else {

@@ -30,6 +30,7 @@ const ID_DISCORD_ARTIST: i32 = 113;
 const ID_DISCORD_PROGRESS: i32 = 114;
 const ID_DISCORD_PRIVACY: i32 = 115;
 const ID_HOTKEY_RESET: i32 = 150;
+const ID_ADD_FOLDER: i32 = 160;
 const ID_DONE: i32 = 1;
 const ID_HOTKEY_BASE: i32 = 200;
 const ID_STATUS_BASE: i32 = 300;
@@ -205,6 +206,7 @@ unsafe fn populate(hwnd: HWND) {
     }
 
     let buttons_y = CLIENT_H - 36;
+    push_button(hwnd, "Add folder", 16, buttons_y, 120, 25, ID_ADD_FOLDER);
     push_button(hwnd, "Reset hotkeys to defaults", 170, buttons_y, 200, 25, ID_HOTKEY_RESET);
     push_button(hwnd, "Done", CLIENT_W - 110, buttons_y, 94, 25, ID_DONE);
 }
@@ -380,6 +382,13 @@ unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32) {
             ui.capturing.set(None);
             app.change_settings(|s| s.hotkeys = crate::settings::Settings::default().hotkeys);
             app.apply_hotkeys();
+        }
+        ID_ADD_FOLDER => {
+            if ui.capturing.get().is_some() {
+                ui.capturing.set(None);
+                app.apply_hotkeys();
+            }
+            app.open_folder_dialog();
         }
         id if (ID_HOTKEY_BASE..ID_HOTKEY_BASE + ACTIONS.len() as i32).contains(&id) => {
             let idx = (id - ID_HOTKEY_BASE) as usize;
