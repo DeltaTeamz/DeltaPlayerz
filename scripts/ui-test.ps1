@@ -326,8 +326,8 @@ Check "conflict binding saved as F10" ($txt -match "hotkey\.previous=F10")
 Save-Shot $sh "s4_conflict.png"
 if (-not $holder.HasExited) { Stop-Process -Id $holder.Id -Force }
 
-# Duplicate: bind Next to F9 (same as Play/Pause)
-Hotkey-Click $sh 3
+# Duplicate: bind Next (row 2) to F9 (same as Play/Pause)
+Hotkey-Click $sh 2
 Start-Sleep -Milliseconds 250
 [U]::PostMessageW($sh, 0x0100, [IntPtr]0x78, [IntPtr]0) | Out-Null
 Start-Sleep -Milliseconds 500
@@ -335,26 +335,15 @@ $txt = Get-Content $script:settingsPath -Raw
 Check "duplicate binding saved as F9" ($txt -match "hotkey\.next=F9")
 Save-Shot $sh "s4_duplicate.png"
 
-# Repeat action is the 10th row (index 9): bind it to F11 and check status row exists
-Check "repeat hotkey row exists" ([U]::GetDlgItem($sh, 209) -ne [IntPtr]::Zero -and [U]::GetDlgItem($sh, 309) -ne [IntPtr]::Zero)
+# Repeat action is row index 6: check its bind button and status row exist
+Check "repeat hotkey row exists" ([U]::GetDlgItem($sh, 206) -ne [IntPtr]::Zero -and [U]::GetDlgItem($sh, 306) -ne [IntPtr]::Zero)
 
 # Reset defaults
 [U]::PostMessageW([U]::GetDlgItem($sh, 150), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
 Start-Sleep -Milliseconds 500
 $txt = Get-Content $script:settingsPath -Raw
-Check "reset restores Numpad defaults" (($txt -match "hotkey\.play_pause=Numpad0") -and ($txt -match "hotkey\.close_to_tray=Numpad8") -and ($txt -match "hotkey\.repeat=Numpad9"))
+Check "reset restores Numpad defaults" (($txt -match "hotkey\.play_pause=Numpad0") -and ($txt -match "hotkey\.minimize_to_tray=Numpad7") -and ($txt -match "hotkey\.repeat=Numpad9") -and ($txt -match "hotkey\.toggle_window=NumpadAdd"))
 Save-Shot $sh "s4_reset.png"
-
-# Numpad 5 = mute via default hotkey
-$scan5 = [U]::MapVirtualKeyW(0x65, 0)
-[U]::keybd_event(0x65, $scan5, 0, [UIntPtr]::Zero)
-Start-Sleep -Milliseconds 60
-[U]::keybd_event(0x65, $scan5, 2, [UIntPtr]::Zero)
-Start-Sleep -Milliseconds 400
-Save-Shot $h "s4_numpad5_muted.png"
-[U]::keybd_event(0x65, $scan5, 0, [UIntPtr]::Zero)
-Start-Sleep -Milliseconds 60
-[U]::keybd_event(0x65, $scan5, 2, [UIntPtr]::Zero)
 
 # Enable close to tray and minimize to tray with real checkbox clicks
 $cbClose = [U]::GetDlgItem($sh, 102)
@@ -392,12 +381,14 @@ Start-Sleep -Milliseconds 400
 Check "Numpad7 hotkey hides to tray" ((-not [U]::IsWindowVisible($h)) -and (-not $p.HasExited))
 [U]::PostMessageW($h, 0x8002, [IntPtr]1, $lpTray) | Out-Null
 Start-Sleep -Milliseconds 400
-$scan8 = [U]::MapVirtualKeyW(0x68, 0)
-[U]::keybd_event(0x68, $scan8, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [U]::keybd_event(0x68, $scan8, 2, [UIntPtr]::Zero)
+# Numpad Add = show / hide window hotkey
+$scanAdd = [U]::MapVirtualKeyW(0x6B, 0)
+[U]::keybd_event(0x6B, $scanAdd, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [U]::keybd_event(0x6B, $scanAdd, 2, [UIntPtr]::Zero)
 Start-Sleep -Milliseconds 400
-Check "Numpad8 hotkey hides to tray" ((-not [U]::IsWindowVisible($h)) -and (-not $p.HasExited))
-[U]::PostMessageW($h, 0x8002, [IntPtr]1, $lpTray) | Out-Null
-Start-Sleep -Milliseconds 300
+$hiddenAdd = -not [U]::IsWindowVisible($h)
+[U]::keybd_event(0x6B, $scanAdd, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [U]::keybd_event(0x6B, $scanAdd, 2, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 400
+Check "NumpadAdd hotkey hides and shows window" ($hiddenAdd -and [U]::IsWindowVisible($h) -and (-not $p.HasExited))
 
 # Turn close-to-tray off so the final close exits
 Click $h 494 26

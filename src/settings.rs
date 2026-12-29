@@ -5,28 +5,22 @@ use std::path::PathBuf;
 pub enum Action {
     PlayPause,
     Previous,
-    Stop,
     Next,
     VolumeDown,
-    Mute,
     VolumeUp,
     MinimizeToTray,
-    CloseToTray,
     Repeat,
     ToggleWindow,
 }
 
 /// All actions in hotkey ID order (ID = index + 1).
-pub const ACTIONS: [Action; 11] = [
+pub const ACTIONS: [Action; 8] = [
     Action::PlayPause,
     Action::Previous,
-    Action::Stop,
     Action::Next,
     Action::VolumeDown,
-    Action::Mute,
     Action::VolumeUp,
     Action::MinimizeToTray,
-    Action::CloseToTray,
     Action::Repeat,
     Action::ToggleWindow,
 ];
@@ -71,12 +65,9 @@ impl Action {
             Action::PlayPause => "Play / Pause",
             Action::Previous => "Previous track",
             Action::Next => "Next track",
-            Action::Stop => "Stop",
             Action::VolumeDown => "Volume down",
             Action::VolumeUp => "Volume up",
-            Action::Mute => "Mute / Unmute",
             Action::MinimizeToTray => "Minimize to tray",
-            Action::CloseToTray => "Close to tray",
             Action::Repeat => "Repeat mode",
             Action::ToggleWindow => "Show / hide window",
         }
@@ -87,12 +78,9 @@ impl Action {
             Action::PlayPause => "play_pause",
             Action::Previous => "previous",
             Action::Next => "next",
-            Action::Stop => "stop",
             Action::VolumeDown => "volume_down",
             Action::VolumeUp => "volume_up",
-            Action::Mute => "mute",
             Action::MinimizeToTray => "minimize_to_tray",
-            Action::CloseToTray => "close_to_tray",
             Action::Repeat => "repeat",
             Action::ToggleWindow => "toggle_window",
         }
@@ -338,30 +326,34 @@ pub struct Settings {
     pub discord_show_progress: bool,
     pub discord_privacy: bool,
     pub repeat: u8,
-    pub hotkeys: [Hotkey; 11],
+    pub hotkeys: [Hotkey; 8],
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        let mut hotkeys = [Hotkey::NONE; 11];
-        for (i, vk) in (0x60u16..=0x69).enumerate() {
-            hotkeys[i] = Hotkey {
-                ctrl: false,
-                alt: false,
-                shift: false,
-                win: false,
-                vk,
-            };
-        }
-        // Show / hide window: Numpad Add. It sends the same key with NumLock on
-        // or off (Numpad Decimal would conflict with Delete when NumLock is off).
-        hotkeys[Action::ToggleWindow.index()] = Hotkey {
+        let mut hotkeys = [Hotkey::NONE; 8];
+        let key = |vk: u16| Hotkey {
             ctrl: false,
             alt: false,
             shift: false,
             win: false,
-            vk: 0x6B,
+            vk,
         };
+        // Numpad digits keep their old keys. Numpad Add (show / hide window)
+        // sends the same key with NumLock on or off.
+        let defaults: [(Action, u16); 8] = [
+            (Action::PlayPause, 0x60),      // Numpad 0
+            (Action::Previous, 0x61),       // Numpad 1
+            (Action::Next, 0x63),           // Numpad 3
+            (Action::VolumeDown, 0x64),     // Numpad 4
+            (Action::VolumeUp, 0x66),       // Numpad 6
+            (Action::MinimizeToTray, 0x67), // Numpad 7
+            (Action::Repeat, 0x69),         // Numpad 9
+            (Action::ToggleWindow, 0x6B),   // Numpad Add
+        ];
+        for (action, vk) in defaults {
+            hotkeys[action.index()] = key(vk);
+        }
         Self {
             minimize_to_tray: false,
             close_to_tray: false,

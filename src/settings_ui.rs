@@ -20,7 +20,7 @@ use crate::hotkeys::Registration;
 use crate::settings::{Action, Hotkey, ACTIONS};
 
 const CLIENT_W: i32 = 580;
-const CLIENT_H: i32 = 578;
+const CLIENT_H: i32 = 510;
 
 const ID_MIN_TRAY: i32 = 101;
 const ID_CLOSE_TRAY: i32 = 102;
@@ -204,8 +204,9 @@ unsafe fn populate(hwnd: HWND) {
         add_control(hwnd, "STATIC", "", 0, 380, y + 3, 190, 20, ID_STATUS_BASE + i as i32);
     }
 
-    push_button(hwnd, "Reset hotkeys to defaults", 170, 542, 200, 25, ID_HOTKEY_RESET);
-    push_button(hwnd, "Done", CLIENT_W - 110, 542, 94, 25, ID_DONE);
+    let buttons_y = CLIENT_H - 36;
+    push_button(hwnd, "Reset hotkeys to defaults", 170, buttons_y, 200, 25, ID_HOTKEY_RESET);
+    push_button(hwnd, "Done", CLIENT_W - 110, buttons_y, 94, 25, ID_DONE);
 }
 
 fn set_text(hwnd: HWND, text: &str) {

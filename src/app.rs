@@ -307,11 +307,9 @@ impl App {
             Action::PlayPause => self.toggle_play(),
             Action::Previous => self.play_prev(),
             Action::Next => self.play_next(),
-            Action::Stop => self.stop(),
             Action::VolumeDown => self.volume_step(-0.05),
             Action::VolumeUp => self.volume_step(0.05),
-            Action::Mute => self.toggle_mute(),
-            Action::MinimizeToTray | Action::CloseToTray => self.hide_to_tray(),
+            Action::MinimizeToTray => self.hide_to_tray(),
             Action::Repeat => self.cycle_repeat(),
             Action::ToggleWindow => self.toggle_main_window(),
         }
