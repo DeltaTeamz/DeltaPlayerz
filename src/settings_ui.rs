@@ -5,8 +5,11 @@ use std::rc::Rc;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetStockObject, UpdateWindow, COLOR_BTNFACE, DEFAULT_GUI_FONT, HBRUSH,
+    CreateSolidBrush, DeleteObject, GetStockObject, SetBkColor, SetTextColor, UpdateWindow,
+    DEFAULT_GUI_FONT, HDC, HBRUSH, HGDIOBJ,
 };
+
+use crate::controls;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_BACK, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN,
@@ -42,6 +45,7 @@ const BS_PUSHBUTTON: u32 = 0x0;
 struct SettingsUi {
     app: Rc<App>,
     capturing: Cell<Option<usize>>,
+    bg_brush: HBRUSH,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -61,6 +65,7 @@ pub unsafe fn open(app: &Rc<App>) {
         return;
     }
 
+    let bg_brush = CreateSolidBrush(controls::BG);
     let instance = match GetModuleHandleW(None) {
         Ok(i) => i,
         Err(_) => return,
@@ -74,7 +79,7 @@ pub unsafe fn open(app: &Rc<App>) {
         hInstance: HINSTANCE(instance.0),
         hIcon: HICON(std::ptr::null_mut()),
         hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-        hbrBackground: HBRUSH((COLOR_BTNFACE.0 as usize + 1) as *mut c_void),
+        hbrBackground: bg_brush,
         lpszMenuName: PCWSTR::null(),
         lpszClassName: PCWSTR(class.as_ptr()),
     };
@@ -113,11 +118,12 @@ pub unsafe fn open(app: &Rc<App>) {
     let ui = Box::new(SettingsUi {
         app: app.clone(),
         capturing: Cell::new(None),
+        bg_brush,
     });
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(ui) as isize);
     app.settings_hwnd.set(hwnd.0 as isize);
 
-    populate(hwnd);
+    populate(hwnd, app);
     refresh(app);
     let _ = ShowWindow(hwnd, SW_SHOW);
     let _ = UpdateWindow(hwnd);
@@ -175,7 +181,7 @@ unsafe fn group_box(parent: HWND, label: &str, x: i32, y: i32, w: i32, h: i32) {
     add_control(parent, "BUTTON", label, 0x7 /* BS_GROUPBOX */, x, y, w, h, 0);
 }
 
-unsafe fn populate(hwnd: HWND) {
+unsafe fn populate(hwnd: HWND, app: &Rc<App>) {
     // General
     checkbox(hwnd, "Minimize to tray", 16, 16, 300, ID_MIN_TRAY);
     checkbox(hwnd, "Close to tray", 16, 42, 300, ID_CLOSE_TRAY);
@@ -187,6 +193,14 @@ unsafe fn populate(hwnd: HWND) {
     checkbox(hwnd, "Show artist", 300, 124, 240, ID_DISCORD_ARTIST);
     checkbox(hwnd, "Show playback progress", 28, 148, 260, ID_DISCORD_PROGRESS);
     checkbox(hwnd, "Privacy mode (hide the current song)", 28, 172, 420, ID_DISCORD_PRIVACY);
+
+    // Add / change music folder (top right).
+    let folder_label = if app.settings.borrow().music_folder.is_empty() {
+        "Add folder".to_string()
+    } else {
+        "Change Music Folder".to_string()
+    };
+    push_button(hwnd, &folder_label, CLIENT_W - 136, 16, 120, 25, ID_ADD_FOLDER);
 
     // Hotkeys
     static_text(hwnd, "Global hotkeys", 16, 212, 200, 20);
@@ -206,7 +220,6 @@ unsafe fn populate(hwnd: HWND) {
     }
 
     let buttons_y = CLIENT_H - 36;
-    push_button(hwnd, "Add folder", 16, buttons_y, 120, 25, ID_ADD_FOLDER);
     push_button(hwnd, "Reset hotkeys to defaults", 170, buttons_y, 200, 25, ID_HOTKEY_RESET);
     push_button(hwnd, "Done", CLIENT_W - 110, buttons_y, 94, 25, ID_DONE);
 }
@@ -296,6 +309,17 @@ unsafe extern "system" fn settings_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            let ptr = ui_of(hwnd);
+            if !ptr.is_null() {
+                let ui = &*ptr;
+                let hdc = HDC(wparam.0 as *mut c_void);
+                SetTextColor(hdc, controls::TEXT);
+                SetBkColor(hdc, controls::BG);
+                return LRESULT(ui.bg_brush.0 as isize);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as i32;
             let ptr = ui_of(hwnd);
@@ -335,6 +359,7 @@ unsafe extern "system" fn settings_proc(
             let ptr = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) as *mut SettingsUi;
             if !ptr.is_null() {
                 let ui = Box::from_raw(ptr);
+                let _ = DeleteObject(HGDIOBJ(ui.bg_brush.0));
                 ui.app.settings_hwnd.set(0);
             }
             LRESULT(0)
@@ -389,6 +414,15 @@ unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32) {
                 app.apply_hotkeys();
             }
             app.open_folder_dialog();
+            let label = if app.settings.borrow().music_folder.is_empty() {
+                "Add folder"
+            } else {
+                "Change Music Folder"
+            };
+            if let Ok(b) = GetDlgItem(hwnd, ID_ADD_FOLDER) {
+                let w = wide(label);
+                let _ = SetWindowTextW(b, PCWSTR(w.as_ptr()));
+            }
         }
         id if (ID_HOTKEY_BASE..ID_HOTKEY_BASE + ACTIONS.len() as i32).contains(&id) => {
             let idx = (id - ID_HOTKEY_BASE) as usize;

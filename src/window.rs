@@ -193,6 +193,7 @@ pub unsafe fn run() -> Result<(), String> {
         );
     }
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let had_args = !args.is_empty();
     if let Some(dir) = args.iter().find(|p| p.is_dir()) {
         // A folder argument loads all songs in it.
         app.load_folder(dir);
@@ -202,6 +203,17 @@ pub unsafe fn run() -> Result<(), String> {
             let first = app.playlist.borrow_mut().add(files);
             if let Some(i) = first {
                 app.play_index(i);
+            }
+        }
+    }
+
+    // Reopen the last chosen music folder when the app starts without args.
+    if !had_args {
+        let folder = app.settings.borrow().music_folder.clone();
+        if !folder.is_empty() {
+            let path = PathBuf::from(&folder);
+            if path.is_dir() {
+                app.load_folder(&path);
             }
         }
     }

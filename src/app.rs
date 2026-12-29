@@ -496,6 +496,7 @@ impl App {
         self.art.borrow_mut().clear();
         self.playlist.borrow_mut().replace(paths);
         self.play_index(0);
+        self.change_settings(|s| s.music_folder = dir.to_string_lossy().to_string());
         self.invalidate();
     }
 }
