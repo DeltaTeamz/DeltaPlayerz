@@ -31,6 +31,8 @@ pub struct Presence {
     pub playing: bool,
     pub title: Option<String>,
     pub artist: Option<String>,
+    pub status_mode: u8,
+    pub card_title: Option<String>,
     /// Unix time when the song started (for the elapsed time display).
     pub start_unix: Option<u64>,
     /// Unix time when the song ends (for the total duration display).
@@ -44,6 +46,8 @@ impl Presence {
             playing: false,
             title: None,
             artist: None,
+            status_mode: 0,
+            card_title: None,
             start_unix: None,
             end_unix: None,
         }
@@ -100,6 +104,12 @@ pub fn presence_for(view: &View, settings: &Settings) -> Presence {
         playing,
         title,
         artist,
+        status_mode: settings.discord_status_mode,
+        card_title: if privacy { None } else { match settings.discord_card_mode {
+            1 if !view.track.is_empty() => Some(view.track.clone()),
+            2 if !view.artist.is_empty() => Some(view.artist.clone()),
+            _ => None,
+        } },
         start_unix,
         end_unix,
     }
@@ -297,8 +307,13 @@ fn activity_json(p: &Presence) -> Option<String> {
     }
     // Type 2 is "Listening", the right type for a music player.
     let mut fields: Vec<String> = vec!["\"type\":2".to_string()];
+    if let Some(name) = &p.card_title {
+        fields.push(format!("\"name\":\"{}\"", escape(name)));
+    }
     let status = if p.playing { "Playing" } else { "Paused" };
-    match (&p.title, &p.artist) {
+    let shown = if p.status_mode == 1 { p.title.as_ref() } else { p.artist.as_ref() };
+    let other = if p.status_mode == 1 { p.artist.as_ref() } else { p.title.as_ref() };
+    match (shown, other) {
         (Some(t), Some(a)) => {
             fields.push(format!("\"details\":\"{}\"", escape(&clamp_text(t))));
             let state = if p.playing {

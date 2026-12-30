@@ -31,6 +31,8 @@ const ID_DISCORD_TITLE: i32 = 112;
 const ID_DISCORD_ARTIST: i32 = 113;
 const ID_DISCORD_PROGRESS: i32 = 114;
 const ID_DISCORD_PRIVACY: i32 = 115;
+const ID_DISCORD_STATUS_MODE: i32 = 116;
+const ID_DISCORD_CARD_MODE: i32 = 117;
 const ID_HOTKEY_RESET: i32 = 150;
 const ID_ADD_FOLDER: i32 = 160;
 const ID_DONE: i32 = 1;
@@ -207,17 +209,21 @@ unsafe fn populate(hwnd: HWND, app: &Rc<App>) {
     checkbox(hwnd, "Show title", 24, 157, 180, ID_DISCORD_TITLE);
     checkbox(hwnd, "Show artist", 222, 157, 170, ID_DISCORD_ARTIST);
     checkbox(hwnd, "Show progress", 410, 157, 186, ID_DISCORD_PROGRESS);
+    static_text(hwnd, "Listening to", 24, 184, 120, 22);
+    push_button(hwnd, "Artist", 150, 181, 120, 28, ID_DISCORD_STATUS_MODE);
+    static_text(hwnd, "Card title", 300, 184, 90, 22);
+    push_button(hwnd, "DeltaPlayerz", 396, 181, 170, 28, ID_DISCORD_CARD_MODE);
 
-    heading(hwnd, "Global hotkeys", 205);
-    static_text(hwnd, "Select a shortcut and press keys. Esc cancels. Delete clears.", 24, 235, 572, 24);
+    heading(hwnd, "Global hotkeys", 220);
+    static_text(hwnd, "Select a shortcut and press keys. Esc cancels. Delete clears.", 24, 250, 572, 24);
     for (i, action) in ACTIONS.iter().enumerate() {
-        let y = 267 + i as i32 * 38;
+        let y = 282 + i as i32 * 38;
         static_text(hwnd, action.label(), 24, y + 6, 164, 24);
         push_button(hwnd, "None", 193, y, 186, 32, ID_HOTKEY_BASE + i as i32);
         add_control(hwnd, "STATIC", "", 0, 396, y + 6, 210, 24, ID_STATUS_BASE + i as i32);
     }
-    push_button(hwnd, "Reset shortcuts", 24, 548, 164, 34, ID_HOTKEY_RESET);
-    push_button(hwnd, "Done", 480, 548, 116, 34, ID_DONE);
+    push_button(hwnd, "Reset shortcuts", 24, 563, 164, 34, ID_HOTKEY_RESET);
+    push_button(hwnd, "Done", 480, 563, 116, 34, ID_DONE);
 }
 
 fn set_text(hwnd: HWND, text: &str) {
@@ -267,6 +273,8 @@ pub unsafe fn refresh(app: &App) {
     set_check(sh, ID_DISCORD_ARTIST, s.discord_show_artist);
     set_check(sh, ID_DISCORD_PROGRESS, s.discord_show_progress);
     set_check(sh, ID_DISCORD_PRIVACY, s.discord_privacy);
+    set_text(get_dlg(sh, ID_DISCORD_STATUS_MODE), if s.discord_status_mode == 1 { "Song" } else { "Artist" });
+    set_text(get_dlg(sh, ID_DISCORD_CARD_MODE), match s.discord_card_mode { 1 => "Song", 2 => "Artist", _ => "DeltaPlayerz" });
 
     let capturing = {
         let ptr = GetWindowLongPtrW(sh, GWLP_USERDATA) as *const SettingsUi;
@@ -424,6 +432,16 @@ unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32) {
             let on = get_check(hwnd, id);
             app.change_settings(|s| s.discord_privacy = on);
             app.update_discord();
+        }
+        ID_DISCORD_STATUS_MODE => {
+            app.change_settings(|s| s.discord_status_mode = (s.discord_status_mode + 1) % 2);
+            app.update_discord();
+            refresh(app);
+        }
+        ID_DISCORD_CARD_MODE => {
+            app.change_settings(|s| s.discord_card_mode = (s.discord_card_mode + 1) % 3);
+            app.update_discord();
+            refresh(app);
         }
         ID_HOTKEY_RESET => {
             ui.capturing.set(None);

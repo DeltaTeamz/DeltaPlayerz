@@ -321,6 +321,8 @@ pub struct Settings {
     pub discord_show_artist: bool,
     pub discord_show_progress: bool,
     pub discord_privacy: bool,
+    pub discord_status_mode: u8,
+    pub discord_card_mode: u8,
     pub repeat: u8,
     pub hotkeys: [Hotkey; 7],
     /// Last folder chosen with "Add folder" / "Change Music Folder".
@@ -361,6 +363,8 @@ impl Default for Settings {
             discord_show_artist: true,
             discord_show_progress: true,
             discord_privacy: false,
+            discord_status_mode: 0,
+            discord_card_mode: 0,
             repeat: 0,
             hotkeys,
             music_folder: String::new(),
@@ -423,6 +427,8 @@ impl Settings {
                 "discord_show_artist" => s.discord_show_artist = b(v),
                 "discord_show_progress" => s.discord_show_progress = b(v),
                 "discord_privacy" => s.discord_privacy = b(v),
+                "discord_status_mode" => if let Ok(x) = v.parse::<u8>() { s.discord_status_mode = x.min(1); },
+                "discord_card_mode" => if let Ok(x) = v.parse::<u8>() { s.discord_card_mode = x.min(2); },
                 "repeat" => {
                     if let Ok(x) = v.parse::<u8>() {
                         s.repeat = x.min(2);
@@ -455,6 +461,8 @@ impl Settings {
         out.push_str(&format!("discord_show_artist={}\n", self.discord_show_artist as u8));
         out.push_str(&format!("discord_show_progress={}\n", self.discord_show_progress as u8));
         out.push_str(&format!("discord_privacy={}\n", self.discord_privacy as u8));
+        out.push_str(&format!("discord_status_mode={}\n", self.discord_status_mode.min(1)));
+        out.push_str(&format!("discord_card_mode={}\n", self.discord_card_mode.min(2)));
         out.push_str(&format!("repeat={}\n", self.repeat.min(2)));
         out.push_str(&format!("music_folder={}\n", self.music_folder));
         for a in ACTIONS {
