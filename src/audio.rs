@@ -10,10 +10,18 @@ use windows::Win32::System::Threading::CreateEventW;
 ///
 /// AUTOCONVERTPCM lets the Windows audio engine convert the decoded PCM to the
 /// device mix format. That avoids a separate resampler in our code.
+struct Event(HANDLE);
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        unsafe { let _ = CloseHandle(self.0); }
+    }
+}
+
 pub struct AudioOutput {
     client: IAudioClient,
     render: IAudioRenderClient,
-    event: HANDLE,
+    event: Event,
     buffer_frames: u32,
     block_align: u32,
 }
@@ -25,7 +33,7 @@ impl AudioOutput {
         let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
 
-        let event = CreateEventW(None, false, false, None)?;
+        let event = Event(CreateEventW(None, false, false, None)?);
 
         let flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK
             | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
@@ -38,7 +46,7 @@ impl AudioOutput {
             format as *const WAVEFORMATEX,
             None,
         )?;
-        client.SetEventHandle(event)?;
+        client.SetEventHandle(event.0)?;
 
         let buffer_frames = client.GetBufferSize()?;
         let render: IAudioRenderClient = client.GetService()?;
@@ -55,7 +63,7 @@ impl AudioOutput {
 
     /// Event that WASAPI signals when the render buffer has free space.
     pub fn event(&self) -> HANDLE {
-        self.event
+        self.event.0
     }
 
     pub fn block_align(&self) -> u32 {
@@ -80,6 +88,11 @@ impl AudioOutput {
         self.render.ReleaseBuffer(frames, 0)
     }
 
+    pub fn reset(&self) -> Result<()> {
+        self.pause()?;
+        unsafe { self.client.Reset() }
+    }
+
     /// Pause: stop the stream but keep the buffered data.
     pub fn pause(&self) -> Result<()> {
         unsafe { self.client.Stop() }
@@ -95,7 +108,7 @@ impl Drop for AudioOutput {
     fn drop(&mut self) {
         unsafe {
             let _ = self.client.Stop();
-            let _ = CloseHandle(self.event);
+
         }
     }
 }

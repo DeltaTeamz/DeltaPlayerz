@@ -42,6 +42,12 @@ pub unsafe fn add(hwnd: HWND) -> bool {
     Shell_NotifyIconW(NIM_ADD, &nid).as_bool()
 }
 
+/// Re-add the icon after Explorer restarts and loses notification icons.
+pub unsafe fn recreate(hwnd: HWND) -> bool {
+    remove(hwnd);
+    add(hwnd)
+}
+
 pub unsafe fn remove(hwnd: HWND) {
     let nid = icon_data(hwnd);
     let _ = Shell_NotifyIconW(NIM_DELETE, &nid);

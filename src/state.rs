@@ -4,6 +4,8 @@ use std::sync::{Arc, Mutex};
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 /// Message the audio thread posts to the window after it changes the view.
+pub const WM_PROGRESS: u32 = WM_APP + 3;
+pub const WM_FOLDER: u32 = WM_APP + 4;
 pub const WM_APP_STATUS: u32 = WM_APP + 1;
 
 #[derive(Clone, PartialEq)]

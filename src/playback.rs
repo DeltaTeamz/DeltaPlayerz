@@ -129,32 +129,35 @@ impl Player {
             return Ok(false);
         }
 
-        let (ptr, len) = self.audio.buffer(avail)?;
-        let dst = std::slice::from_raw_parts_mut(ptr, len);
-        let mut written = 0usize;
-
-        while written < dst.len() {
-            if self.pos >= self.pending.len() {
-                self.pending.clear();
-                self.pos = 0;
-                if self.decoder.decode(&mut self.pending)? {
-                    self.eof = true;
-                }
-                if self.pending.is_empty() {
-                    break;
-                }
+        // Prepare PCM before acquiring WASAPI memory. Keep unplayed bytes
+        // between events and compact only when another sample is needed.
+        let align = self.audio.block_align() as usize;
+        let wanted = avail as usize * align;
+        if !self.eof && self.pending.len() - self.pos < wanted {
+            let remaining = self.pending.len() - self.pos;
+            self.pending.copy_within(self.pos.., 0);
+            self.pending.truncate(remaining);
+            self.pos = 0;
+            while self.pending.len() < wanted {
+                let before = self.pending.len();
+                self.eof = self.decoder.decode(&mut self.pending)?;
+                if self.eof || self.pending.len() == before { break; }
             }
-            let n = (dst.len() - written).min(self.pending.len() - self.pos);
-            dst[written..written + n].copy_from_slice(&self.pending[self.pos..self.pos + n]);
-            self.pos += n;
-            written += n;
         }
-
-        if gain < 0.999 {
-            scale_pcm(&mut dst[..written], gain);
+        let frames = (wanted.min(self.pending.len() - self.pos) / align) as u32;
+        if frames == 0 {
+            if self.eof { self.pos = self.pending.len(); }
+            return Ok(self.eof && padding == 0);
         }
-
-        let frames = (written / self.audio.block_align() as usize) as u32;
+        let (ptr, len) = self.audio.buffer(frames)?;
+        let dst = std::slice::from_raw_parts_mut(ptr, len);
+        if gain == 0.0 {
+            dst.fill(0);
+        } else {
+            dst.copy_from_slice(&self.pending[self.pos..self.pos + len]);
+            if gain < 0.999 { scale_pcm(dst, gain); }
+        }
+        self.pos += len;
         self.audio.release(frames)?;
         self.written_frames += frames as u64;
 
@@ -170,11 +173,8 @@ impl Player {
             ms
         };
         self.decoder.seek(target)?;
-        let audio = AudioOutput::start(&self.decoder.wave_format())?;
-        if !keep_playing {
-            audio.pause()?;
-        }
-        self.audio = audio;
+        self.audio.reset()?;
+        if keep_playing { self.audio.resume()?; }
         self.pending.clear();
         self.pos = 0;
         self.eof = false;
@@ -274,18 +274,19 @@ unsafe fn audio_thread(
     let wake = handle_from_raw(wake_raw);
     let hwnd = HWND(hwnd_raw as *mut c_void);
 
-    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_err() {
-        set_status(&view, hwnd, |v| {
-            v.status = PlaybackStatus::Error("Media Foundation could not start".into())
-        });
+    if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {
+        set_status(&view, hwnd, |v| v.status = PlaybackStatus::Error("Audio initialization failed".into()));
+        return;
     }
+    // A player opened without music needs no Media Foundation session.
+    let mut media_started = false;
 
     let mut player: Option<Player> = None;
     let mut path: Option<PathBuf> = None;
     let mut playing = false;
     let mut last_posted: u64 = 0;
     let mut last_check = std::time::Instant::now();
+    let mut device_retries: u8 = 0;
 
     'main: loop {
         // Wait for a UI command or, when playing, for WASAPI buffer space.
@@ -303,6 +304,15 @@ unsafe fn audio_thread(
             loop {
                 match receiver.try_recv() {
                     Ok(Command::Open(p)) => {
+                        if !media_started {
+                            if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_err() {
+                                set_status(&view, hwnd, |v| {
+                                    v.status = PlaybackStatus::Error("Media Foundation could not start".into());
+                                });
+                                continue;
+                            }
+                            media_started = true;
+                        }
                         path = Some(p.clone());
                         last_posted = 0;
                         load_player(&p, &mut player, &mut playing, &view, hwnd);
@@ -415,21 +425,31 @@ unsafe fn audio_thread(
                         });
                     }
                     Ok(false) => {
+                        device_retries = 0;
                         // Sample the position at most 4 times per second instead
                         // of on every WASAPI event.
-                        if last_check.elapsed() >= std::time::Duration::from_millis(40) {
+                        if last_check.elapsed() >= std::time::Duration::from_millis(250) {
                             last_check = std::time::Instant::now();
                             let pos = pl.position_ms();
-                            if pos >= last_posted + 250 || pos + 250 < last_posted {
+                            if pos != last_posted {
                                 last_posted = pos;
-                                set_status(&view, hwnd, move |v| {
-                                    v.position_ms = pos;
-                                });
+                                view.lock().unwrap_or_else(|e| e.into_inner()).position_ms = pos;
+                                let _ = PostMessageW(hwnd, crate::state::WM_PROGRESS, WPARAM(0), LPARAM(0));
                             }
                         }
                     }
                     Err(e) => {
                         player = None;
+                        if let Some(p) = path.clone() {
+                            if device_retries < 3 {
+                                device_retries += 1;
+                                // The endpoint may be changing. Retry a few times
+                                // without creating a polling thread or busy loop.
+                                thread::sleep(std::time::Duration::from_millis(150));
+                                load_player(&p, &mut player, &mut playing, &view, hwnd);
+                                continue;
+                            }
+                        }
                         playing = false;
                         let message = format!("Playback error: {}", e.message());
                         set_status(&view, hwnd, move |v| {
@@ -446,6 +466,18 @@ unsafe fn audio_thread(
     }
 
     drop(player);
-    let _ = MFShutdown();
-    let _ = CoUninitialize();
+    if media_started { let _ = MFShutdown(); }
+    CoUninitialize();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale_pcm;
+
+    #[test]
+    fn volume_scales_signed_pcm() {
+        let mut samples = [0, 128, 0, 0, 254, 127];
+        scale_pcm(&mut samples, 0.5);
+        assert_eq!(samples, [0, 192, 0, 0, 255, 63]);
+    }
 }

@@ -10,16 +10,15 @@ pub const BG: COLORREF = rgb(18, 18, 20);
 pub const TEXT: COLORREF = rgb(242, 242, 246);
 pub const TEXT_DIM: COLORREF = rgb(150, 150, 158);
 pub const TEXT_FAINT: COLORREF = rgb(110, 110, 118);
-pub const ACCENT: COLORREF = rgb(52, 120, 246);
+pub const ACCENT: COLORREF = rgb(255, 255, 255);
 pub const BUTTON_BG: COLORREF = rgb(44, 44, 50);
 pub const TRACK_BG: COLORREF = rgb(40, 40, 47);
-pub const ROW_CURRENT: COLORREF = rgb(34, 44, 62);
+pub const ROW_CURRENT: COLORREF = rgb(43, 43, 48);
 pub const KNOB: COLORREF = rgb(240, 240, 245);
 
 pub unsafe fn fill(hdc: HDC, rect: &RECT, color: COLORREF) {
-    let brush = CreateSolidBrush(color);
-    FillRect(hdc, rect, brush);
-    let _ = DeleteObject(HGDIOBJ(brush.0));
+    SetDCBrushColor(hdc, color);
+    FillRect(hdc, rect, HBRUSH(GetStockObject(DC_BRUSH).0));
 }
 
 pub unsafe fn text(
@@ -37,15 +36,24 @@ pub unsafe fn text(
     DrawTextW(hdc, &mut w, &mut rect, format);
 }
 
+pub unsafe fn rounded(hdc: HDC, rect: &RECT, color: COLORREF, diameter: i32) {
+    SetDCBrushColor(hdc, color);
+    let brush = SelectObject(hdc, GetStockObject(DC_BRUSH));
+    let pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+    let _ = RoundRect(hdc, rect.left, rect.top, rect.right, rect.bottom, diameter, diameter);
+    SelectObject(hdc, pen);
+    SelectObject(hdc, brush);
+}
+
 pub unsafe fn button(hdc: HDC, rect: &RECT, label: &str, font: HFONT, primary: bool) {
     let bg = if primary { ACCENT } else { BUTTON_BG };
-    fill(hdc, rect, bg);
+    rounded(hdc, rect, bg, 12);
     let old = SelectObject(hdc, HGDIOBJ(font.0));
     text(
         hdc,
         label,
         *rect,
-        rgb(245, 245, 248),
+        if primary { BG } else { TEXT },
         DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
     );
     SelectObject(hdc, old);
@@ -60,7 +68,7 @@ pub unsafe fn slider(hdc: HDC, x0: i32, x1: i32, y_center: i32, fraction: f32, k
         right: x1,
         bottom: y_center + 3,
     };
-    fill(hdc, &track, TRACK_BG);
+    rounded(hdc, &track, TRACK_BG, 6);
 
     let kx = x0 + ((x1 - x0) as f32 * frac).round() as i32;
     if kx > x0 {
@@ -70,19 +78,11 @@ pub unsafe fn slider(hdc: HDC, x0: i32, x1: i32, y_center: i32, fraction: f32, k
             right: kx,
             bottom: y_center + 3,
         };
-        fill(hdc, &filled, ACCENT);
+        rounded(hdc, &filled, ACCENT, 6);
     }
 
     if knob {
         let r = 6;
-        let brush = CreateSolidBrush(KNOB);
-        let pen = CreatePen(PS_SOLID, 1, KNOB);
-        let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
-        let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
-        let _ = Ellipse(hdc, kx - r, y_center - r, kx + r, y_center + r);
-        SelectObject(hdc, old_pen);
-        SelectObject(hdc, old_brush);
-        let _ = DeleteObject(HGDIOBJ(pen.0));
-        let _ = DeleteObject(HGDIOBJ(brush.0));
+        rounded(hdc, &RECT { left: kx-r, top: y_center-r, right: kx+r, bottom: y_center+r }, KNOB, 2*r);
     }
 }

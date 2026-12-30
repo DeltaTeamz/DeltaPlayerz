@@ -39,8 +39,7 @@ fn wide(s: &str) -> Vec<u16> {
 pub fn is_audio(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .map(|e| AUDIO_EXTS.contains(&e.as_str()))
+        .map(|e| AUDIO_EXTS.iter().any(|ext| e.eq_ignore_ascii_case(ext)))
         .unwrap_or(false)
 }
 
@@ -60,7 +59,8 @@ pub struct App {
     pub quitting: Cell<bool>,
     pub tray_added: Cell<bool>,
     pub tray_tip: RefCell<String>,
-    pub discord: DiscordHandle,
+    discord: RefCell<Option<DiscordHandle>>,
+    folder: RefCell<Option<std::sync::mpsc::Receiver<(PathBuf, Vec<PathBuf>)>>>,
     /// Last presence sent, so position ticks do not send the same data again.
     pub last_discord: RefCell<Option<Presence>>,
     /// Stable Discord start/end timestamps for the current play run.
@@ -69,6 +69,7 @@ pub struct App {
     pub art: RefCell<ArtCache>,
     /// Time of the last "restart current track" press for the Previous action.
     pub prev_press: Cell<Option<Instant>>,
+    pub held_volume: Cell<Option<Action>>,
 }
 
 impl App {
@@ -90,11 +91,13 @@ impl App {
             quitting: Cell::new(false),
             tray_added: Cell::new(false),
             tray_tip: RefCell::new(String::new()),
-            discord: DiscordHandle::spawn(),
+            discord: RefCell::new(None),
+            folder: RefCell::new(None),
             last_discord: RefCell::new(None),
             discord_time: Cell::new(None),
             art: RefCell::new(ArtCache::new()),
             prev_press: Cell::new(None),
+            held_volume: Cell::new(None),
         })
     }
 
@@ -122,8 +125,7 @@ impl App {
     // ----- settings ---------------------------------------------------------
 
     pub fn save_settings(&self) {
-        let s = self.settings.borrow().clone();
-        s.save();
+        self.settings.borrow().save();
     }
 
     pub fn change_settings(&self, f: impl FnOnce(&mut Settings)) {
@@ -161,6 +163,12 @@ impl App {
     }
 
     pub fn update_discord(&self) {
+        if !self.settings.borrow().discord_enabled {
+            self.discord.borrow_mut().take();
+            self.last_discord.borrow_mut().take();
+            self.discord_time.set(None);
+            return;
+        }
         let mut presence = {
             let view = self.view.lock().unwrap_or_else(|e| e.into_inner());
             discord::presence_for(&view, &self.settings.borrow())
@@ -183,7 +191,7 @@ impl App {
             return;
         }
         *last = Some(presence.clone());
-        self.discord.update(presence);
+        self.discord.borrow_mut().get_or_insert_with(DiscordHandle::spawn).update(presence);
     }
 
     // ----- playback ---------------------------------------------------------
@@ -341,8 +349,8 @@ impl App {
             Action::PlayPause => self.toggle_play(),
             Action::Previous => self.play_prev(true),
             Action::Next => self.play_next(),
-            Action::VolumeDown => self.volume_step(-0.05),
-            Action::VolumeUp => self.volume_step(0.05),
+            Action::VolumeDown => self.volume_step(-0.01),
+            Action::VolumeUp => self.volume_step(0.01),
             Action::Repeat => self.cycle_repeat(),
             Action::ToggleWindow => self.toggle_main_window(),
         }
@@ -392,7 +400,7 @@ impl App {
 
     /// Close request from the window or from the tray menu.
     pub fn request_close(&self) {
-        if self.settings.borrow().close_to_tray {
+        if self.tray_added.get() && self.settings.borrow().close_to_tray {
             self.hide_to_tray();
         } else {
             self.exit();
@@ -487,16 +495,36 @@ impl App {
 
     /// Replace the song list with all audio files under `dir`, sorted by path.
     pub fn load_folder(&self, dir: &Path) {
-        let mut paths = Vec::new();
-        collect_audio(dir, &mut paths, 0);
-        if paths.is_empty() {
-            return;
-        }
-        paths.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.folder.borrow_mut() = Some(rx);
+        let dir = dir.to_owned();
+        let hwnd = self.main_hwnd.get();
+        std::thread::spawn(move || {
+            let mut paths = Vec::new();
+            collect_audio(&dir, &mut paths, 0);
+            paths.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
+            // Replacing the receiver discards results from superseded scans.
+            if tx.send((dir, paths)).is_ok() {
+                unsafe {
+                    use windows::Win32::Foundation::{LPARAM, WPARAM};
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        HWND(hwnd as *mut _), crate::state::WM_FOLDER, WPARAM(0), LPARAM(0));
+                }
+            }
+        });
+    }
+
+    pub fn finish_folder(&self) {
+        let result = self.folder.borrow().as_ref().and_then(|rx| rx.try_recv().ok());
+        let Some((dir, paths)) = result else { return };
+        self.folder.borrow_mut().take();
+        if paths.is_empty() { return; }
         self.art.borrow_mut().clear();
         self.playlist.borrow_mut().replace(paths);
         self.play_index(0);
-        self.change_settings(|s| s.music_folder = dir.to_string_lossy().to_string());
+        if self.settings.borrow().music_folder != dir.to_string_lossy() {
+            self.change_settings(|s| s.music_folder = dir.to_string_lossy().into_owned());
+        }
         self.invalidate();
     }
 }
@@ -537,4 +565,25 @@ unsafe fn pick_folder(hwnd: HWND) -> Option<PathBuf> {
     let s = name.to_string().ok()?;
     CoTaskMemFree(Some(name.0 as *const c_void));
     Some(PathBuf::from(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_filter_ignores_case() {
+        assert!(is_audio(Path::new("track.FlAc")));
+        assert!(!is_audio(Path::new("track.mp3.txt")));
+    }
+
+    #[test]
+    fn numpad_bindings_round_trip() {
+        use crate::settings::Hotkey;
+        for n in 0..10 {
+            let key = Hotkey::parse(&format!("Ctrl+Numpad{n}")).unwrap();
+            assert_eq!(key.vk, 0x60 + n);
+            assert!(Hotkey::parse(&key.format()) == Some(key));
+        }
+    }
 }

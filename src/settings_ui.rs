@@ -4,10 +4,9 @@ use std::rc::Rc;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, GetStockObject, SetBkColor, SetTextColor, UpdateWindow,
-    DEFAULT_GUI_FONT, HDC, HBRUSH, HGDIOBJ,
-};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_SELECTED, ODS_FOCUS};
 
 use crate::controls;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -22,8 +21,8 @@ use crate::app::App;
 use crate::hotkeys::Registration;
 use crate::settings::{Action, Hotkey, ACTIONS};
 
-const CLIENT_W: i32 = 580;
-const CLIENT_H: i32 = 510;
+const CLIENT_W: i32 = 620;
+const CLIENT_H: i32 = 600;
 
 const ID_MIN_TRAY: i32 = 101;
 const ID_CLOSE_TRAY: i32 = 102;
@@ -40,12 +39,14 @@ const ID_STATUS_BASE: i32 = 300;
 
 const WS_CHILD_VISIBLE: u32 = WS_CHILD.0 | WS_VISIBLE.0;
 const BS_AUTOCHECKBOX: u32 = 0x3;
-const BS_PUSHBUTTON: u32 = 0x0;
+const BS_PUSHBUTTON: u32 = 0xB; // BS_OWNERDRAW
 
 struct SettingsUi {
     app: Rc<App>,
     capturing: Cell<Option<usize>>,
     bg_brush: HBRUSH,
+    body: HFONT,
+    heading: HFONT,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -111,14 +112,21 @@ pub unsafe fn open(app: &Rc<App>) {
         Ok(h) => h,
         Err(_) => return,
     };
+    let dark: i32 = 1;
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &dark as *const _ as *const c_void, std::mem::size_of_val(&dark) as u32);
     if hwnd.0.is_null() {
         return;
     }
 
+    let face = wide("Segoe UI");
+    let font = |size, weight| CreateFontW(size, 0, 0, 0, weight, 0, 0, 0,
+        DEFAULT_CHARSET.0 as u32, 0, 0, CLEARTYPE_QUALITY.0 as u32, 0, PCWSTR(face.as_ptr()));
     let ui = Box::new(SettingsUi {
         app: app.clone(),
         capturing: Cell::new(None),
         bg_brush,
+        body: font(-15, 400),
+        heading: font(-19, 600),
     });
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(ui) as isize);
     app.settings_hwnd.set(hwnd.0 as isize);
@@ -159,7 +167,7 @@ unsafe fn add_control(
     )
     .unwrap_or_default();
     if !hwnd.0.is_null() {
-        let font = GetStockObject(DEFAULT_GUI_FONT);
+        let font = (*ui_of(parent)).body;
         SendMessageW(hwnd, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
     }
     hwnd
@@ -177,51 +185,39 @@ unsafe fn static_text(parent: HWND, label: &str, x: i32, y: i32, w: i32, h: i32)
     add_control(parent, "STATIC", label, 0, x, y, w, h, 0);
 }
 
-unsafe fn group_box(parent: HWND, label: &str, x: i32, y: i32, w: i32, h: i32) {
-    add_control(parent, "BUTTON", label, 0x7 /* BS_GROUPBOX */, x, y, w, h, 0);
+unsafe fn heading(hwnd: HWND, text: &str, y: i32) {
+    let title = add_control(hwnd, "STATIC", text, 0, 24, y, 320, 26, 0);
+    SendMessageW(title, WM_SETFONT, WPARAM((*ui_of(hwnd)).heading.0 as usize), LPARAM(1));
 }
 
 unsafe fn populate(hwnd: HWND, app: &Rc<App>) {
-    // General
-    checkbox(hwnd, "Minimize to tray", 16, 16, 300, ID_MIN_TRAY);
-    checkbox(hwnd, "Close to tray", 16, 42, 300, ID_CLOSE_TRAY);
-
-    // Discord Rich Presence
-    group_box(hwnd, "Discord Rich Presence", 12, 76, CLIENT_W - 24, 122);
-    checkbox(hwnd, "Enable Discord Rich Presence", 28, 100, 400, ID_DISCORD_ENABLE);
-    checkbox(hwnd, "Show song title", 28, 124, 260, ID_DISCORD_TITLE);
-    checkbox(hwnd, "Show artist", 300, 124, 240, ID_DISCORD_ARTIST);
-    checkbox(hwnd, "Show playback progress", 28, 148, 260, ID_DISCORD_PROGRESS);
-    checkbox(hwnd, "Privacy mode (hide the current song)", 28, 172, 420, ID_DISCORD_PRIVACY);
-
-    // Add / change music folder (top right).
-    let folder_label = if app.settings.borrow().music_folder.is_empty() {
-        "Add folder".to_string()
+    heading(hwnd, "Playback && tray", 17);
+    checkbox(hwnd, "Minimize to tray", 24, 50, 177, ID_MIN_TRAY);
+    checkbox(hwnd, "Close to tray", 212, 50, 166, ID_CLOSE_TRAY);
+    let folder_button = if app.settings.borrow().music_folder.trim().is_empty() {
+        "Add Music Folder"
     } else {
-        "Change Music Folder".to_string()
+        "Change Music Player"
     };
-    push_button(hwnd, &folder_label, CLIENT_W - 136, 16, 120, 25, ID_ADD_FOLDER);
+    push_button(hwnd, folder_button, 402, 28, 194, 36, ID_ADD_FOLDER);
 
-    // Hotkeys
-    static_text(hwnd, "Global hotkeys", 16, 212, 200, 20);
-    static_text(
-        hwnd,
-        "Click a binding, then press the keys. Esc cancels. Delete disables. Numpad keys also work with NumLock off.",
-        16,
-        234,
-        CLIENT_W - 32,
-        20,
-    );
+    heading(hwnd, "Discord Rich Presence", 94);
+    checkbox(hwnd, "Enable presence", 24, 128, 186, ID_DISCORD_ENABLE);
+    checkbox(hwnd, "Privacy mode", 222, 128, 180, ID_DISCORD_PRIVACY);
+    checkbox(hwnd, "Show title", 24, 157, 180, ID_DISCORD_TITLE);
+    checkbox(hwnd, "Show artist", 222, 157, 170, ID_DISCORD_ARTIST);
+    checkbox(hwnd, "Show progress", 410, 157, 186, ID_DISCORD_PROGRESS);
+
+    heading(hwnd, "Global hotkeys", 205);
+    static_text(hwnd, "Select a shortcut and press keys. Esc cancels. Delete clears.", 24, 235, 572, 24);
     for (i, action) in ACTIONS.iter().enumerate() {
-        let y = 258 + i as i32 * 25;
-        static_text(hwnd, action.label(), 16, y + 3, 150, 20);
-        push_button(hwnd, "None", 170, y, 200, 22, ID_HOTKEY_BASE + i as i32);
-        add_control(hwnd, "STATIC", "", 0, 380, y + 3, 190, 20, ID_STATUS_BASE + i as i32);
+        let y = 267 + i as i32 * 38;
+        static_text(hwnd, action.label(), 24, y + 6, 164, 24);
+        push_button(hwnd, "None", 193, y, 186, 32, ID_HOTKEY_BASE + i as i32);
+        add_control(hwnd, "STATIC", "", 0, 396, y + 6, 210, 24, ID_STATUS_BASE + i as i32);
     }
-
-    let buttons_y = CLIENT_H - 36;
-    push_button(hwnd, "Reset hotkeys to defaults", 170, buttons_y, 200, 25, ID_HOTKEY_RESET);
-    push_button(hwnd, "Done", CLIENT_W - 110, buttons_y, 94, 25, ID_DONE);
+    push_button(hwnd, "Reset shortcuts", 24, 548, 164, 34, ID_HOTKEY_RESET);
+    push_button(hwnd, "Done", 480, 548, 116, 34, ID_DONE);
 }
 
 fn set_text(hwnd: HWND, text: &str) {
@@ -258,6 +254,12 @@ pub unsafe fn refresh(app: &App) {
         return;
     }
     let s = app.settings.borrow().clone();
+    let folder_button = if s.music_folder.trim().is_empty() {
+        "Add Music Folder"
+    } else {
+        "Change Music Player"
+    };
+    set_text(get_dlg(sh, ID_ADD_FOLDER), folder_button);
     set_check(sh, ID_MIN_TRAY, s.minimize_to_tray);
     set_check(sh, ID_CLOSE_TRAY, s.close_to_tray);
     set_check(sh, ID_DISCORD_ENABLE, s.discord_enabled);
@@ -309,12 +311,30 @@ unsafe extern "system" fn settings_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_DRAWITEM if wparam.0 != 0 && !ui_of(hwnd).is_null() => {
+            let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
+            let ui = &*ui_of(hwnd);
+            let mut buf = [0u16; 100];
+            let len = GetWindowTextW(item.hwndItem, &mut buf);
+            let label = String::from_utf16_lossy(&buf[..len as usize]);
+            let active = item.CtlID == ID_DONE as u32 ||
+                ui.capturing.get().is_some_and(|i| item.CtlID == ID_HOTKEY_BASE as u32 + i as u32);
+            let dc = item.hDC;
+            controls::fill(dc, &item.rcItem, controls::BG);
+            SetBkMode(dc, TRANSPARENT);
+            controls::button(dc, &item.rcItem, &label, ui.body, active ^ (item.itemState.0 & ODS_SELECTED.0 != 0));
+            if item.itemState.0 & ODS_FOCUS.0 != 0 {
+                let _ = DrawFocusRect(dc, &item.rcItem);
+            }
+            LRESULT(1)
+        }
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             let ptr = ui_of(hwnd);
             if !ptr.is_null() {
                 let ui = &*ptr;
                 let hdc = HDC(wparam.0 as *mut c_void);
-                SetTextColor(hdc, controls::TEXT);
+                let id = GetDlgCtrlID(HWND(lparam.0 as *mut _));
+                SetTextColor(hdc, if id >= ID_STATUS_BASE { controls::rgb(247, 183, 115) } else { controls::TEXT });
                 SetBkColor(hdc, controls::BG);
                 return LRESULT(ui.bg_brush.0 as isize);
             }
@@ -360,6 +380,8 @@ unsafe extern "system" fn settings_proc(
             if !ptr.is_null() {
                 let ui = Box::from_raw(ptr);
                 let _ = DeleteObject(HGDIOBJ(ui.bg_brush.0));
+                let _ = DeleteObject(HGDIOBJ(ui.body.0));
+                let _ = DeleteObject(HGDIOBJ(ui.heading.0));
                 ui.app.settings_hwnd.set(0);
             }
             LRESULT(0)
@@ -414,15 +436,6 @@ unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32) {
                 app.apply_hotkeys();
             }
             app.open_folder_dialog();
-            let label = if app.settings.borrow().music_folder.is_empty() {
-                "Add folder"
-            } else {
-                "Change Music Folder"
-            };
-            if let Ok(b) = GetDlgItem(hwnd, ID_ADD_FOLDER) {
-                let w = wide(label);
-                let _ = SetWindowTextW(b, PCWSTR(w.as_ptr()));
-            }
         }
         id if (ID_HOTKEY_BASE..ID_HOTKEY_BASE + ACTIONS.len() as i32).contains(&id) => {
             let idx = (id - ID_HOTKEY_BASE) as usize;

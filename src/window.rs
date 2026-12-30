@@ -7,9 +7,10 @@ use std::sync::{Arc, Mutex};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE,
     VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP, VK_O, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -38,8 +39,8 @@ const PROGRESS_X0: i32 = 180;
 const PROGRESS_X1: i32 = 540;
 const PROGRESS_Y: i32 = 124;
 const PROGRESS_HIT: RECT = RECT { left: 180, top: 110, right: 540, bottom: 140 };
-const BTN_PREV: RECT = RECT { left: 232, top: 158, right: 288, bottom: 194 };
-const BTN_PLAY: RECT = RECT { left: 294, top: 158, right: 378, bottom: 194 };
+const BTN_PREV: RECT = RECT { left: 220, top: 158, right: 290, bottom: 194 };
+const BTN_PLAY: RECT = RECT { left: 296, top: 158, right: 378, bottom: 194 };
 const BTN_NEXT: RECT = RECT { left: 384, top: 158, right: 440, bottom: 194 };
 const BTN_REPEAT: RECT = RECT { left: 446, top: 158, right: 540, bottom: 194 };
 // Volume row and Add folder button.
@@ -48,6 +49,7 @@ const VOL_X1: i32 = 280;
 const VOL_Y: i32 = 220;
 const VOL_HIT: RECT = RECT { left: 78, top: 204, right: 280, bottom: 236 };
 const BTN_MUTE: RECT = RECT { left: 342, top: 204, right: 414, bottom: 236 };
+const VOLUME_TIMER: usize = 9001;
 // Song list.
 const LIST_LEFT: i32 = 20;
 const LIST_RIGHT: i32 = 540;
@@ -55,6 +57,7 @@ const LIST_TOP: i32 = 268;
 const ROW_H: i32 = 34;
 const THUMB: i32 = 24;
 static PAINTING: AtomicBool = AtomicBool::new(false);
+static mut TASKBAR_CREATED: u32 = 0;
 
 const VISIBLE_ROWS: usize = 8;
 const LIST_BOTTOM: i32 = LIST_TOP + ROW_H * VISIBLE_ROWS as i32;
@@ -124,6 +127,9 @@ pub unsafe fn run() -> Result<(), String> {
         None,
     )
     .map_err(|e| e.message())?;
+    let dark: i32 = 1;
+    let _ = DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE(20), &dark as *const _ as *const c_void, std::mem::size_of_val(&dark) as u32);
+    TASKBAR_CREATED = RegisterWindowMessageW(PCWSTR(wide("TaskbarCreated").as_ptr()));
 
     let settings = Settings::load();
     let view: SharedView = Arc::new(Mutex::new(View {
@@ -169,6 +175,9 @@ pub unsafe fn run() -> Result<(), String> {
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
     app.main_hwnd.set(hwnd.0 as isize);
 
+    let _ = ShowWindow(hwnd, SW_SHOW);
+    let _ = UpdateWindow(hwnd);
+
     // Tray icon, hotkeys, and optional paths from the command line.
     app.tray_added.set(tray::add(hwnd));
     app.apply_hotkeys();
@@ -212,14 +221,11 @@ pub unsafe fn run() -> Result<(), String> {
         let folder = app.settings.borrow().music_folder.clone();
         if !folder.is_empty() {
             let path = PathBuf::from(&folder);
-            if path.is_dir() {
-                app.load_folder(&path);
-            }
+            app.load_folder(&path);
         }
     }
 
-    let _ = ShowWindow(hwnd, SW_SHOW);
-    let _ = UpdateWindow(hwnd);
+
 
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -250,6 +256,32 @@ unsafe extern "system" fn wnd_proc(
     };
 
     match msg {
+        m if m == TASKBAR_CREATED => {
+            if let Some(app) = app {
+                if !app.tray_added.get() || tray::recreate(hwnd) {
+                    app.tray_added.set(true);
+                    app.update_tray_tip();
+                }
+            }
+            LRESULT(0)
+        }
+        artwork::WM_ART => {
+            if let Some(app) = app {
+                app.art.borrow_mut().finish();
+                app.invalidate();
+            }
+            LRESULT(0)
+        }
+        crate::state::WM_FOLDER => {
+            if let Some(app) = app { app.finish_folder(); }
+            LRESULT(0)
+        }
+        crate::state::WM_PROGRESS => {
+            if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() {
+                let _ = InvalidateRect(hwnd, Some(&PROGRESS_REGION), false);
+            }
+            LRESULT(0)
+        }
         WM_APP_STATUS => {
             if let Some(app) = app {
                 app.on_view_changed();
@@ -282,6 +314,10 @@ unsafe extern "system" fn wnd_proc(
                     None
                 };
                 if let Some(idx) = idx {
+                    if matches!(ACTIONS[idx], crate::settings::Action::VolumeDown | crate::settings::Action::VolumeUp) {
+                        app.held_volume.set(Some(ACTIONS[idx]));
+                        let _ = SetTimer(hwnd, VOLUME_TIMER, 50, None);
+                    }
                     app.run_action(ACTIONS[idx]);
                 }
             }
@@ -293,10 +329,22 @@ unsafe extern "system" fn wnd_proc(
                 match id {
                     tray::MENU_SHOW => app.show_main(),
                     tray::MENU_PLAY_PAUSE => app.toggle_play(),
-                    tray::MENU_PREVIOUS => app.play_prev(false),
+                    tray::MENU_PREVIOUS => app.play_prev(true),
                     tray::MENU_NEXT => app.play_next(),
                     tray::MENU_EXIT => app.exit(),
                     _ => {}
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == VOLUME_TIMER => {
+            if let Some(action) = app.and_then(|a| a.held_volume.get()) {
+                let hotkey = app.unwrap().settings.borrow().hotkeys[action.index()];
+                if GetAsyncKeyState(hotkey.vk as i32) < 0 {
+                    app.unwrap().run_action(action);
+                } else {
+                    let _ = KillTimer(hwnd, VOLUME_TIMER);
+                    app.unwrap().held_volume.set(None);
                 }
             }
             LRESULT(0)
@@ -306,7 +354,7 @@ unsafe extern "system" fn wnd_proc(
                 let cmd = ((lparam.0 >> 16) & 0x0FFF) as i32;
                 match cmd {
                     11 => app.play_next(),        // APPCOMMAND_MEDIA_NEXTTRACK
-                    12 => app.play_prev(false),        // APPCOMMAND_MEDIA_PREVIOUSTRACK
+                    12 => app.play_prev(true),        // APPCOMMAND_MEDIA_PREVIOUSTRACK
                     13 => app.stop(),             // APPCOMMAND_MEDIA_STOP
                     14 => app.toggle_play(),      // APPCOMMAND_MEDIA_PLAY_PAUSE
                     _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -336,7 +384,7 @@ unsafe extern "system" fn wnd_proc(
                 } else if vk == VK_MEDIA_NEXT_TRACK.0 {
                     app.play_next();
                 } else if vk == VK_MEDIA_PREV_TRACK.0 {
-                    app.play_prev(false);
+                    app.play_prev(true);
                 } else if vk == VK_MEDIA_STOP.0 {
                     app.stop();
                 }
@@ -346,13 +394,13 @@ unsafe extern "system" fn wnd_proc(
         WM_LBUTTONDOWN => {
             if let Some(app) = app {
                 let pt = point_from_lparam(lparam);
-                let view = app.view.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if PtInRect(&PROGRESS_HIT, pt).as_bool() {
-                    if view.duration_ms > 0 {
+                    let duration = app.view.lock().unwrap_or_else(|e| e.into_inner()).duration_ms;
+                    if duration > 0 {
                         app.drag_progress.set(true);
-                        app.preview_ms.set(Some(x_to_ms(pt.x, view.duration_ms)));
+                        app.preview_ms.set(Some(x_to_ms(pt.x, duration)));
                         SetCapture(hwnd);
-                        app.invalidate();
+                        let _ = InvalidateRect(hwnd, Some(&PROGRESS_REGION), false);
                     }
                 } else if PtInRect(&VOL_HIT, pt).as_bool() {
                     app.drag_volume.set(true);
@@ -369,7 +417,7 @@ unsafe extern "system" fn wnd_proc(
                     let duration = app.view.lock().unwrap_or_else(|e| e.into_inner()).duration_ms;
                     if duration > 0 {
                         app.preview_ms.set(Some(x_to_ms(pt.x, duration)));
-                        app.invalidate();
+                        let _ = InvalidateRect(hwnd, Some(&PROGRESS_REGION), false);
                     }
                 } else if app.drag_volume.get() {
                     app.set_volume(x_to_volume(pt.x));
@@ -414,7 +462,7 @@ unsafe extern "system" fn wnd_proc(
             let cmd = wparam.0 & 0xFFF0;
             if cmd == SC_MINIMIZE as usize {
                 if let Some(app) = app {
-                    if app.settings.borrow().minimize_to_tray {
+                    if app.tray_added.get() && app.settings.borrow().minimize_to_tray {
                         app.hide_to_tray();
                         return LRESULT(0);
                     }
@@ -467,7 +515,7 @@ unsafe fn handle_click(app: &Rc<App>, pt: POINT) {
     if PtInRect(&BTN_SETTINGS, pt).as_bool() {
         settings_ui::open(app);
     } else if PtInRect(&BTN_PREV, pt).as_bool() {
-        app.play_prev(false);
+        app.play_prev(true);
     } else if PtInRect(&BTN_PLAY, pt).as_bool() {
         app.toggle_play();
     } else if PtInRect(&BTN_NEXT, pt).as_bool() {
@@ -504,6 +552,49 @@ fn format_time(ms: u64) -> String {
     format!("{}:{:02}", total / 60, total % 60)
 }
 
+const PROGRESS_REGION: RECT = RECT { left: 173, top: 111, right: 548, bottom: 152 };
+
+unsafe fn draw_progress(hdc: HDC, state: &UiState, position: u64, duration: u64) {
+    let app = &state.app;
+    // Progress bar and times.
+    SelectObject(hdc, HGDIOBJ(state.font_body.0));
+    let show_pos = app.preview_ms.get().unwrap_or(position);
+    let frac = if duration > 0 {
+        (show_pos.min(duration) as f64 / duration as f64) as f32
+    } else {
+        0.0
+    };
+    controls::slider(hdc, PROGRESS_X0, PROGRESS_X1, PROGRESS_Y, frac, duration > 0);
+
+    let r = RECT {
+        left: INFO_LEFT,
+        top: 130,
+        right: 350,
+        bottom: 150,
+    };
+    controls::text(
+        hdc,
+        &format_time(show_pos),
+        r,
+        controls::TEXT_DIM,
+        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
+    let r = RECT {
+        left: 350,
+        top: 130,
+        right: INFO_RIGHT,
+        bottom: 150,
+    };
+    controls::text(
+        hdc,
+        &format_time(duration),
+        r,
+        controls::TEXT_DIM,
+        DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+    );
+
+}
+
 unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let hdc_screen = BeginPaint(hwnd, &mut ps);
@@ -522,13 +613,37 @@ unsafe fn paint(hwnd: HWND) {
 
     let mut rc = RECT::default();
     let _ = GetClientRect(hwnd, &mut rc);
+    let progress_only = ps.rcPaint == PROGRESS_REGION;
+    if progress_only { rc = PROGRESS_REGION; }
     let memdc = CreateCompatibleDC(hdc_screen);
-    let bmp = CreateCompatibleBitmap(hdc_screen, rc.right.max(1), rc.bottom.max(1));
+    let bmp = CreateCompatibleBitmap(hdc_screen, (rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1));
     let oldbmp = SelectObject(memdc, HGDIOBJ(bmp.0));
     let hdc = memdc;
+    let _ = SetViewportOrgEx(hdc, -rc.left, -rc.top, None);
     controls::fill(hdc, &rc, controls::BG);
     SetBkMode(hdc, TRANSPARENT);
 
+    if progress_only {
+        let (pos, duration) = {
+            let v = app.view.lock().unwrap_or_else(|e| e.into_inner());
+            (v.position_ms, v.duration_ms)
+        };
+        draw_progress(hdc, state, pos, duration);
+    } else {
+        paint_full(hdc, state);
+        app.art.borrow_mut().submit(app.main_hwnd.get());
+    }
+    let _ = BitBlt(hdc_screen, rc.left, rc.top, rc.right-rc.left, rc.bottom-rc.top,
+        memdc, rc.left, rc.top, SRCCOPY);
+    SelectObject(memdc, oldbmp);
+    let _ = DeleteObject(HGDIOBJ(bmp.0));
+    let _ = DeleteDC(memdc);
+    let _ = EndPaint(hwnd, &ps);
+    PAINTING.store(false, Ordering::SeqCst);
+}
+
+unsafe fn paint_full(hdc: HDC, state: &UiState) {
+    let app = &state.app;
     let view = app.view.lock().unwrap_or_else(|e| e.into_inner()).clone();
 
     // Header: app name, status, settings button.
@@ -653,42 +768,7 @@ unsafe fn paint(hwnd: HWND) {
         );
     }
 
-    // Progress bar and times.
-    SelectObject(hdc, HGDIOBJ(state.font_body.0));
-    let show_pos = app.preview_ms.get().unwrap_or(view.position_ms);
-    let frac = if view.duration_ms > 0 {
-        (show_pos.min(view.duration_ms) as f64 / view.duration_ms as f64) as f32
-    } else {
-        0.0
-    };
-    controls::slider(hdc, PROGRESS_X0, PROGRESS_X1, PROGRESS_Y, frac, view.duration_ms > 0);
-
-    let r = RECT {
-        left: INFO_LEFT,
-        top: 130,
-        right: 350,
-        bottom: 150,
-    };
-    controls::text(
-        hdc,
-        &format_time(show_pos),
-        r,
-        controls::TEXT_DIM,
-        DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-    );
-    let r = RECT {
-        left: 350,
-        top: 130,
-        right: INFO_RIGHT,
-        bottom: 150,
-    };
-    controls::text(
-        hdc,
-        &format_time(view.duration_ms),
-        r,
-        controls::TEXT_DIM,
-        DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-    );
+    draw_progress(hdc, state, view.position_ms, view.duration_ms);
 
     // Transport buttons.
     let play_label = match view.status {
@@ -794,7 +874,7 @@ unsafe fn paint(hwnd: HWND) {
             };
             controls::text(
                 hdc,
-                "No songs yet. Click Add folder to load your music.",
+                "No songs yet. Use Ctrl+O or the Settings folder picker to load music.",
                 r,
                 controls::TEXT_FAINT,
                 DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
@@ -812,7 +892,7 @@ unsafe fn paint(hwnd: HWND) {
             };
             let is_current = current == Some(*idx);
             if is_current {
-                controls::fill(hdc, &row_rect, controls::ROW_CURRENT);
+                controls::rounded(hdc, &row_rect, controls::ROW_CURRENT, 12);
             }
             // Small artwork thumbnail, or a music note placeholder.
             let th = RECT {
@@ -878,10 +958,4 @@ unsafe fn paint(hwnd: HWND) {
     }
 
     SelectObject(hdc, old_font);
-    let _ = BitBlt(hdc_screen, 0, 0, rc.right, rc.bottom, memdc, 0, 0, SRCCOPY);
-    SelectObject(memdc, oldbmp);
-    let _ = DeleteObject(HGDIOBJ(bmp.0));
-    let _ = DeleteDC(memdc);
-    let _ = EndPaint(hwnd, &ps);
-    PAINTING.store(false, Ordering::SeqCst);
 }
