@@ -114,8 +114,12 @@ impl ArtCache {
 
     /// Small thumbnail for one list row. `None` when the file has no art.
     pub fn thumb(&mut self, path: &Path) -> Option<HBITMAP> {
-        if let Some((_, art)) = self.thumbs.iter().find(|(p, _)| p.as_path() == path) {
-            return *art;
+        if let Some(index) = self.thumbs.iter().position(|(p, _)| p.as_path() == path) {
+            // Touch the entry so the bounded cache behaves as LRU rather than
+            // evicting a frequently visible thumbnail merely because it loaded first.
+            let entry = self.thumbs.remove(index);
+            self.thumbs.push(entry);
+            return self.thumbs.last().map(|(_, art)| *art).unwrap_or(None);
         }
         if !self.busy { self.missing.push((path.to_owned(), THUMB_PX)); }
         None

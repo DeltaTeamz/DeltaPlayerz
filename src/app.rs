@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::HWND;
@@ -61,6 +62,7 @@ pub struct App {
     pub tray_tip: RefCell<String>,
     discord: RefCell<Option<DiscordHandle>>,
     folder: RefCell<Option<std::sync::mpsc::Receiver<(PathBuf, Vec<PathBuf>)>>>,
+    scan_generation: Arc<AtomicU64>,
     /// Last presence sent, so position ticks do not send the same data again.
     pub last_discord: RefCell<Option<Presence>>,
     /// Stable Discord start/end timestamps for the current play run.
@@ -93,6 +95,7 @@ impl App {
             tray_tip: RefCell::new(String::new()),
             discord: RefCell::new(None),
             folder: RefCell::new(None),
+            scan_generation: Arc::new(AtomicU64::new(0)),
             last_discord: RefCell::new(None),
             discord_time: Cell::new(None),
             art: RefCell::new(ArtCache::new()),
@@ -495,13 +498,16 @@ impl App {
 
     /// Replace the song list with all audio files under `dir`, sorted by path.
     pub fn load_folder(&self, dir: &Path) {
+        let generation = self.scan_generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let scan_generation = Arc::clone(&self.scan_generation);
         let (tx, rx) = std::sync::mpsc::channel();
         *self.folder.borrow_mut() = Some(rx);
         let dir = dir.to_owned();
         let hwnd = self.main_hwnd.get();
         std::thread::spawn(move || {
             let mut paths = Vec::new();
-            collect_audio(&dir, &mut paths, 0);
+            collect_audio(&dir, &mut paths, 0, &scan_generation, generation);
+            if scan_generation.load(Ordering::Relaxed) != generation { return; }
             paths.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
             // Replacing the receiver discards results from superseded scans.
             if tx.send((dir, paths)).is_ok() {
@@ -529,7 +535,8 @@ impl App {
     }
 }
 
-fn collect_audio(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+fn collect_audio(dir: &Path, out: &mut Vec<PathBuf>, depth: u32, generation: &AtomicU64, expected: u64) {
+    if generation.load(Ordering::Relaxed) != expected { return; }
     if depth > 16 {
         return;
     }
@@ -542,7 +549,7 @@ fn collect_audio(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
         };
         let p = entry.path();
         if ft.is_dir() {
-            collect_audio(&p, out, depth + 1);
+            collect_audio(&p, out, depth + 1, generation, expected);
         } else if ft.is_file() && is_audio(&p) {
             out.push(p);
         }

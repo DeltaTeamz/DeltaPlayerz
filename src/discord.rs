@@ -159,13 +159,21 @@ fn worker(rx: Receiver<Presence>) {
         // connection is open, use a slow timer to answer PING frames.
         let desired = if conn.is_some() {
             match rx.recv_timeout(CONNECTED_DRAIN) {
-                Ok(p) => Some(p),
+                Ok(mut p) => {
+                    // Collapse rapid track/seek updates. Discord only needs the
+                    // newest state and stale writes can otherwise lag behind.
+                    for newer in rx.try_iter() { p = newer; }
+                    Some(p)
+                },
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         } else {
             match rx.recv() {
-                Ok(p) => Some(p),
+                Ok(mut p) => {
+                    for newer in rx.try_iter() { p = newer; }
+                    Some(p)
+                },
                 Err(_) => break,
             }
         };
@@ -362,6 +370,30 @@ fn clamp_text(s: &str) -> String {
         out.push(' ');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_modes_choose_listening_text_and_card_title() {
+        let mut p = Presence {
+            active: true,
+            playing: true,
+            title: Some("Song".into()),
+            artist: Some("Artist".into()),
+            status_mode: 1,
+            card_title: Some("Artist".into()),
+            start_unix: None,
+            end_unix: None,
+        };
+        let json = activity_json(&p).unwrap();
+        assert!(json.contains("\"details\":\"Song\""));
+        assert!(json.contains("\"name\":\"Artist\""));
+        p.status_mode = 0;
+        assert!(activity_json(&p).unwrap().contains("\"details\":\"Artist\""));
+    }
 }
 
 fn escape(s: &str) -> String {

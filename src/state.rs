@@ -45,5 +45,6 @@ pub enum Command {
     /// Set the playback volume, 0.0..=1.0.
     SetVolume(f32),
     SetMuted(bool),
+    SetOutput(String),
     Quit,
 }

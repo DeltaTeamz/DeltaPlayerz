@@ -9,6 +9,7 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_SELECTED, ODS_FOCUS};
 
 use crate::controls;
+use crate::audio;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VK_BACK, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN,
@@ -22,7 +23,7 @@ use crate::hotkeys::Registration;
 use crate::settings::{Action, Hotkey, ACTIONS};
 
 const CLIENT_W: i32 = 620;
-const CLIENT_H: i32 = 600;
+const CLIENT_H: i32 = 670;
 
 const ID_MIN_TRAY: i32 = 101;
 const ID_CLOSE_TRAY: i32 = 102;
@@ -35,6 +36,7 @@ const ID_DISCORD_STATUS_MODE: i32 = 116;
 const ID_DISCORD_CARD_MODE: i32 = 117;
 const ID_HOTKEY_RESET: i32 = 150;
 const ID_ADD_FOLDER: i32 = 160;
+const ID_OUTPUT_DEVICE: i32 = 161;
 const ID_DONE: i32 = 1;
 const ID_HOTKEY_BASE: i32 = 200;
 const ID_STATUS_BASE: i32 = 300;
@@ -202,28 +204,34 @@ unsafe fn populate(hwnd: HWND, app: &Rc<App>) {
         "Change Music Player"
     };
     push_button(hwnd, folder_button, 402, 28, 194, 36, ID_ADD_FOLDER);
+    static_text(hwnd, "Audio output", 24, 78, 110, 22);
+    let output_name = audio::output_devices().into_iter()
+        .find(|(id, _)| *id == app.settings.borrow().output_device_id)
+        .map(|(_, name)| name)
+        .unwrap_or_else(|| "Windows default output".to_string());
+    push_button(hwnd, &output_name, 150, 74, 446, 34, ID_OUTPUT_DEVICE);
 
-    heading(hwnd, "Discord Rich Presence", 94);
-    checkbox(hwnd, "Enable presence", 24, 128, 186, ID_DISCORD_ENABLE);
-    checkbox(hwnd, "Privacy mode", 222, 128, 180, ID_DISCORD_PRIVACY);
-    checkbox(hwnd, "Show title", 24, 157, 180, ID_DISCORD_TITLE);
-    checkbox(hwnd, "Show artist", 222, 157, 170, ID_DISCORD_ARTIST);
-    checkbox(hwnd, "Show progress", 410, 157, 186, ID_DISCORD_PROGRESS);
-    static_text(hwnd, "Listening to", 24, 184, 120, 22);
-    push_button(hwnd, "Artist", 150, 181, 120, 28, ID_DISCORD_STATUS_MODE);
-    static_text(hwnd, "Card title", 300, 184, 90, 22);
-    push_button(hwnd, "DeltaPlayerz", 396, 181, 170, 28, ID_DISCORD_CARD_MODE);
+    heading(hwnd, "Discord Rich Presence", 128);
+    checkbox(hwnd, "Enable presence", 24, 162, 186, ID_DISCORD_ENABLE);
+    checkbox(hwnd, "Privacy mode", 222, 162, 180, ID_DISCORD_PRIVACY);
+    checkbox(hwnd, "Show title", 24, 191, 180, ID_DISCORD_TITLE);
+    checkbox(hwnd, "Show artist", 222, 191, 170, ID_DISCORD_ARTIST);
+    checkbox(hwnd, "Show progress", 410, 191, 186, ID_DISCORD_PROGRESS);
+    static_text(hwnd, "Listening to", 24, 218, 120, 22);
+    push_button(hwnd, "Artist", 150, 215, 120, 28, ID_DISCORD_STATUS_MODE);
+    static_text(hwnd, "Card title", 300, 218, 90, 22);
+    push_button(hwnd, "DeltaPlayerz", 396, 215, 170, 28, ID_DISCORD_CARD_MODE);
 
-    heading(hwnd, "Global hotkeys", 220);
-    static_text(hwnd, "Select a shortcut and press keys. Esc cancels. Delete clears.", 24, 250, 572, 24);
+    heading(hwnd, "Global hotkeys", 260);
+    static_text(hwnd, "Select a shortcut and press keys. Esc cancels. Delete clears.", 24, 290, 572, 24);
     for (i, action) in ACTIONS.iter().enumerate() {
-        let y = 282 + i as i32 * 38;
+        let y = 322 + i as i32 * 38;
         static_text(hwnd, action.label(), 24, y + 6, 164, 24);
         push_button(hwnd, "None", 193, y, 186, 32, ID_HOTKEY_BASE + i as i32);
         add_control(hwnd, "STATIC", "", 0, 396, y + 6, 210, 24, ID_STATUS_BASE + i as i32);
     }
-    push_button(hwnd, "Reset shortcuts", 24, 563, 164, 34, ID_HOTKEY_RESET);
-    push_button(hwnd, "Done", 480, 563, 116, 34, ID_DONE);
+    push_button(hwnd, "Reset shortcuts", 24, 603, 164, 34, ID_HOTKEY_RESET);
+    push_button(hwnd, "Done", 480, 603, 116, 34, ID_DONE);
 }
 
 fn set_text(hwnd: HWND, text: &str) {
@@ -266,6 +274,11 @@ pub unsafe fn refresh(app: &App) {
         "Change Music Player"
     };
     set_text(get_dlg(sh, ID_ADD_FOLDER), folder_button);
+    let output_name = audio::output_devices().into_iter()
+        .find(|(id, _)| *id == s.output_device_id)
+        .map(|(_, name)| name)
+        .unwrap_or_else(|| "Windows default output".to_string());
+    set_text(get_dlg(sh, ID_OUTPUT_DEVICE), &output_name);
     set_check(sh, ID_MIN_TRAY, s.minimize_to_tray);
     set_check(sh, ID_CLOSE_TRAY, s.close_to_tray);
     set_check(sh, ID_DISCORD_ENABLE, s.discord_enabled);
@@ -354,7 +367,7 @@ unsafe extern "system" fn settings_proc(
             if !ptr.is_null() {
                 let ui = &*ptr;
                 let app = &ui.app;
-                handle_command(hwnd, ui, app, id);
+                handle_command(hwnd, ui, app, id, (wparam.0 >> 16) as u16);
             }
             LRESULT(0)
         }
@@ -398,7 +411,7 @@ unsafe extern "system" fn settings_proc(
     }
 }
 
-unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32) {
+unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32, _notify: u16) {
     match id {
         ID_MIN_TRAY => {
             let on = get_check(hwnd, id);
@@ -454,6 +467,17 @@ unsafe fn handle_command(hwnd: HWND, ui: &SettingsUi, app: &Rc<App>, id: i32) {
                 app.apply_hotkeys();
             }
             app.open_folder_dialog();
+        }
+        ID_OUTPUT_DEVICE => {
+            let devices = audio::output_devices();
+            let current = app.settings.borrow().output_device_id.clone();
+            let index = devices.iter().position(|(id, _)| *id == current).unwrap_or(0);
+            let next = (index + 1) % devices.len().max(1);
+            if let Some((id, _)) = devices.get(next) {
+                app.change_settings(|s| s.output_device_id = id.clone());
+                app.send(crate::state::Command::SetOutput(id.clone()));
+                refresh(app);
+            }
         }
         id if (ID_HOTKEY_BASE..ID_HOTKEY_BASE + ACTIONS.len() as i32).contains(&id) => {
             let idx = (id - ID_HOTKEY_BASE) as usize;

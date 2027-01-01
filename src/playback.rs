@@ -47,7 +47,7 @@ impl Drop for Worker {
     }
 }
 
-pub fn spawn(hwnd: HWND, view: SharedView, volume: f32, muted: bool) -> Worker {
+pub fn spawn(hwnd: HWND, view: SharedView, volume: f32, muted: bool, output_device: String) -> Worker {
     let (sender, receiver) = mpsc::channel();
     let wake = unsafe { CreateEventW(None, false, false, None) }.expect("wake event");
     let wake_raw = wake.0 as isize;
@@ -56,7 +56,7 @@ pub fn spawn(hwnd: HWND, view: SharedView, volume: f32, muted: bool) -> Worker {
     let join = thread::Builder::new()
         .name("audio".into())
         .spawn(move || unsafe {
-            audio_thread(receiver, wake_raw, hwnd_raw, view, volume, muted);
+            audio_thread(receiver, wake_raw, hwnd_raw, view, volume, muted, output_device);
         })
         .expect("audio thread");
 
@@ -89,9 +89,9 @@ struct Player {
 }
 
 impl Player {
-    unsafe fn open(path: &Path) -> Result<Self> {
+    unsafe fn open(path: &Path, device_id: Option<&str>) -> Result<Self> {
         let decoder = Decoder::open(path)?;
-        let audio = AudioOutput::start(&decoder.wave_format())?;
+        let audio = AudioOutput::start(&decoder.wave_format(), device_id)?;
         Ok(Self {
             decoder,
             audio,
@@ -222,11 +222,12 @@ unsafe fn load_player(
     playing: &mut bool,
     view: &SharedView,
     hwnd: HWND,
+    output_device: &str,
 ) {
     *player = None;
     *playing = false;
 
-    match Player::open(path) {
+    match Player::open(path, (!output_device.is_empty()).then_some(output_device)) {
         Ok(pl) => {
             let duration = pl.decoder.duration_ms;
             *player = Some(pl);
@@ -270,6 +271,7 @@ unsafe fn audio_thread(
     view: SharedView,
     mut volume: f32,
     mut muted: bool,
+    mut output_device: String,
 ) {
     let wake = handle_from_raw(wake_raw);
     let hwnd = HWND(hwnd_raw as *mut c_void);
@@ -315,13 +317,19 @@ unsafe fn audio_thread(
                         }
                         path = Some(p.clone());
                         last_posted = 0;
-                        load_player(&p, &mut player, &mut playing, &view, hwnd);
+                        load_player(&p, &mut player, &mut playing, &view, hwnd, &output_device);
                     }
                     Ok(Command::SetVolume(v)) => {
                         volume = v.clamp(0.0, 1.0);
                     }
                     Ok(Command::SetMuted(m)) => {
                         muted = m;
+                    }
+                    Ok(Command::SetOutput(id)) => {
+                        output_device = id;
+                        if let Some(p) = path.clone() {
+                            load_player(&p, &mut player, &mut playing, &view, hwnd, &output_device);
+                        }
                     }
                     Ok(Command::Stop) => {
                         player = None;
@@ -397,7 +405,7 @@ unsafe fn audio_thread(
                         if reopen {
                             if let Some(p) = path.clone() {
                                 last_posted = 0;
-                                load_player(&p, &mut player, &mut playing, &view, hwnd);
+                                load_player(&p, &mut player, &mut playing, &view, hwnd, &output_device);
                             }
                         }
                     }
@@ -446,7 +454,7 @@ unsafe fn audio_thread(
                                 // The endpoint may be changing. Retry a few times
                                 // without creating a polling thread or busy loop.
                                 thread::sleep(std::time::Duration::from_millis(150));
-                                load_player(&p, &mut player, &mut playing, &view, hwnd);
+                                load_player(&p, &mut player, &mut playing, &view, hwnd, &output_device);
                                 continue;
                             }
                         }

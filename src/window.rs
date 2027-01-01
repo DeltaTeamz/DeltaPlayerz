@@ -142,7 +142,7 @@ pub unsafe fn run() -> Result<(), String> {
         muted: settings.muted,
         ended: false,
     }));
-    let worker = playback::spawn(hwnd, view.clone(), settings.volume, settings.muted);
+    let worker = playback::spawn(hwnd, view.clone(), settings.volume, settings.muted, settings.output_device_id.clone());
     let app = App::new(worker.sender.clone(), worker.wake_raw(), view, settings);
 
     let face = wide("Segoe UI");

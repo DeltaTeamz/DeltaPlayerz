@@ -4,6 +4,7 @@ use windows::core::Result;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Com::{CoTaskMemFree, STGM_READ};
 use windows::Win32::System::Threading::CreateEventW;
 
 /// WASAPI shared-mode render stream with event-driven buffer refill.
@@ -27,10 +28,16 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
-    pub unsafe fn start(format: &WAVEFORMATEX) -> Result<Self> {
+    pub unsafe fn start(format: &WAVEFORMATEX, device_id: Option<&str>) -> Result<Self> {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
+        let device = if let Some(id) = device_id.filter(|s| !s.is_empty()) {
+            let w: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+            enumerator.GetDevice(windows::core::PCWSTR(w.as_ptr()))
+                .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eConsole))?
+        } else {
+            enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?
+        };
         let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
 
         let event = Event(CreateEventW(None, false, false, None)?);
@@ -116,4 +123,27 @@ impl Drop for AudioOutput {
 /// Raw handle conversion used to pass a HANDLE through an `isize`.
 pub fn handle_from_raw(raw: isize) -> HANDLE {
     HANDLE(raw as *mut c_void)
+}
+
+/// Enumerate active render endpoints. The empty ID is always Windows default.
+pub fn output_devices() -> Vec<(String, String)> {
+    unsafe {
+        let Ok(enumerator): Result<IMMDeviceEnumerator> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return Vec::new() };
+        let Ok(collection) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return Vec::new() };
+        let mut result = vec![(String::new(), "Windows default output".to_string())];
+        let Ok(count) = collection.GetCount() else { return result };
+        for i in 0..count {
+            let Ok(device) = collection.Item(i) else { continue };
+            let Ok(id) = device.GetId() else { continue };
+            let id_text = id.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(id.0 as *const _));
+            let name = device.OpenPropertyStore(STGM_READ).ok()
+                .and_then(|store| store.GetValue(&windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 }).ok())
+                .and_then(|pv| windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc(&pv).ok())
+                .and_then(|p| { let s = p.to_string().ok(); CoTaskMemFree(Some(p.0 as *const _)); s })
+                .unwrap_or_else(|| "Audio output".to_string());
+            result.push((id_text, name));
+        }
+        result
+    }
 }

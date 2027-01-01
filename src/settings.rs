@@ -327,6 +327,7 @@ pub struct Settings {
     pub hotkeys: [Hotkey; 7],
     /// Last folder chosen with "Add folder" / "Change Music Folder".
     pub music_folder: String,
+    pub output_device_id: String,
 }
 
 impl Default for Settings {
@@ -368,6 +369,7 @@ impl Default for Settings {
             repeat: 0,
             hotkeys,
             music_folder: String::new(),
+            output_device_id: String::new(),
         }
     }
 }
@@ -435,6 +437,7 @@ impl Settings {
                     }
                 }
                 "music_folder" => s.music_folder = v.to_string(),
+                "output_device_id" => s.output_device_id = v.to_string(),
                 _ if k.starts_with("hotkey.") => {
                     let key = &k["hotkey.".len()..];
                     if let Some(act) = ACTIONS.iter().find(|a| a.key() == key) {
@@ -465,6 +468,7 @@ impl Settings {
         out.push_str(&format!("discord_card_mode={}\n", self.discord_card_mode.min(2)));
         out.push_str(&format!("repeat={}\n", self.repeat.min(2)));
         out.push_str(&format!("music_folder={}\n", self.music_folder));
+        out.push_str(&format!("output_device_id={}\n", self.output_device_id));
         for a in ACTIONS {
             out.push_str(&format!("hotkey.{}={}\n", a.key(), self.hotkeys[a.index()].format()));
         }
